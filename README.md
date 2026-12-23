@@ -2,7 +2,7 @@
 
 A lightweight, offline-first Eisenhower matrix (2 × 2) for ordinary Markdown tasks, with an Inbox and a collapsible Completed section. Each matrix lives inside a movable Markdown note.
 
-> **Status:** Release [0.2.0](https://github.com/San4ezz28/obsidian-eisenhower-folder-matrix/releases/tag/0.2.0) is on GitHub under the MIT license (author San4ezz28). It is not in the Obsidian Community Plugins directory. Back up your vault and test on a duplicate before using it with important notes.
+> **Status:** The [0.3.0 test release](https://github.com/San4ezz28/obsidian-eisenhower-folder-matrix/releases/tag/0.3.0) is available on GitHub. [0.2.0](https://github.com/San4ezz28/obsidian-eisenhower-folder-matrix/releases/tag/0.2.0) remains the latest stable release. Back up your vault and test on a duplicate before using the plugin with important notes.
 
 **Languages:** English and Russian. The UI follows Obsidian's interface language by default; each matrix can override it in ⚙ Settings → Interface language. Untranslated Obsidian locales fall back to English. Translation strings are bundled, with no network calls.
 
@@ -38,7 +38,7 @@ Release 0.2.0 adds:
 
 ### Update an existing matrix note
 
-Version 0.2.0 opens older matrix files without recreating them. It does **not** rewrite existing notes automatically.
+Version 0.3.0 opens older matrix files without recreating them or rewriting existing notes on open.
 
 To replace the old plain purple quote with a collapsed native callout—or to insert the hint into a matrix note that has none—open the matrix note and run the command `Add or update the matrix tip callout` (or `Добавить или обновить callout-подсказку матрицы`). It only updates that active note if it contains a recognized matrix code block.
 
@@ -75,9 +75,15 @@ A matrix note includes a fenced code block:
 
 Older notes that lack `language` are interpreted as `auto` and remain valid.
 
-When you first move, edit, or complete a task that has no block id, the plugin appends `^em-...` to that line. An existing `^em-...` anywhere on the line is reused. A foreign id that is already the last token stays as written. This is automatic; **you do not need to tag tasks**. The parser respects Markdown callout prefixes, code fences (including indented fences), `%%` comments, frontmatter that has a closing marker, and nested checkboxes. Don't manually duplicate block IDs.
+When you first move, edit, or complete a task that has no block ID, the plugin appends `^em-...` to that line. An existing `^em-...` anywhere on the line is reused. A native ID at the end, including a short one like `^qa`, stays as written so links to the block keep working. The scanner supports callouts and nested checkboxes, skips fenced and indented code, and treats `\%%` as literal text.
+
+The plugin hides task block IDs in Live Preview. An ID becomes visible when the cursor or selection touches it. Source mode shows the full Markdown. For a link already broken by an older build that appended `^em-...` after a short native ID, put the native ID last and keep the `^em-...` token on the same line. This restores the native link and preserves the matrix assignment.
+
+When you drag a task ahead of another card, the matrix keeps the intervening order. It records unanchored neighbors by their current source position until they receive a stable ID.
 
 **Important:** FIT syncs the matrix/task `.md` files if they are included in your sync scope; it does **not** necessarily install the plugin's compiled files on another device. Install the plugin separately on desktop/mobile or use a GitHub release and BRAT during beta testing. The plugin does not automatically merge conflicting concurrent edits made on different devices.
+
+If either note involved in an action has unresolved Git conflict markers, resolve the conflict in that note before retrying the action. When a task changes while its dialog is open, the plugin asks you to refresh the matrix and reopen the task. Each note is saved independently. If a source write succeeds and the matrix write fails, the plugin reports what was saved.
 
 ## Working in Cursor
 
@@ -111,4 +117,4 @@ tests/               offline tests using a mock Obsidian vault
 
 ## Publishing
 
-GitHub has the source, the MIT `LICENSE`, and release 0.2.0. The Community Plugins submission is still open: test the mobile UI and FIT conflict cases on real devices, then follow [PUBLISHING.md](PUBLISHING.md). For official release policy, see https://docs.obsidian.md/plugins/releasing/submit-plugin.
+The plugin is distributed under the MIT license and is awaiting submission to the Obsidian Community Plugins directory. Test the mobile UI and FIT conflict cases on real devices before submission. [Publishing guide](PUBLISHING.md) · [Obsidian submission guide](https://docs.obsidian.md/plugins/releasing/submit-plugin)

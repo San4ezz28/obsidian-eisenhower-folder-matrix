@@ -1,11 +1,12 @@
 /* Small dependency-free CommonJS bundler (requires the dev dependency TypeScript).
-   The 'obsidian' import is intentionally external, supplied by Obsidian itself. */
+   Obsidian supplies the plugin API and CodeMirror at runtime. */
 const fs = require('fs');
 const path = require('path');
 const ts = require('typescript');
+const { version } = require('../manifest.json');
 const root = path.join(__dirname, '..');
 const modules = fs.readdirSync(path.join(root,'src')).filter(f=>f.endsWith('.ts'));
-let out = `/* Eisenhower Folder Matrix 0.2.0 – generated. Do not edit. */\nconst __modules = {\n`;
+let out = `/* Eisenhower Folder Matrix ${version} – generated. Do not edit. */\nconst __modules = {\n`;
 for (const name of modules) {
   const entry = 'src/' + name;
   const src = fs.readFileSync(path.join(root, entry), 'utf8');
@@ -21,12 +22,12 @@ for (const name of modules) {
 out += `};
 const __cache = Object.create(null);
 function __load(spec) {
-  if (spec === 'obsidian') return require('obsidian');
   if (!__modules[spec]) throw Error('Cannot find internal module: '+spec);
   if (__cache[spec]) return __cache[spec].exports;
   const item = {exports:{}}; __cache[spec]=item;
   const localRequire = (part) => {
     if (part === 'obsidian') return require('obsidian');
+    if (part === '@codemirror/view') return require('@codemirror/view');
     const from = spec.split('/').slice(0,-1);
     for(const chunk of part.split('/')) {
       if (chunk === '.' || !chunk) continue;

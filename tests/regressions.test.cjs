@@ -43,6 +43,7 @@ class MockVault {
   getMarkdownFiles(){return [...this.data.values()].map(x=>x.file);}
   getAbstractFileByPath(p){return this.data.get(p)?.file || ([...this.data.keys()].some(x=>x.startsWith(p+'/')) ? new TFolder(p):null);}
   async cachedRead(f){return this.data.get(f.path).content;}
+  async read(f){return this.data.get(f.path).content;}
   async process(f,transform){const item=this.data.get(f.path);const next=transform(item.content);item.content=next;return next;}
   body(p){return this.data.get(p).content;}
 }

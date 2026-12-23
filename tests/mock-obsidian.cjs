@@ -19,7 +19,7 @@ mock.Modal = class Modal {
       nodes: [],
       empty(){ mock.settings.length=0; this.nodes=[]; },
       createEl(tag, opts){
-        const node={tag, textContent: opts && opts.text != null ? String(opts.text) : '', createEl(){return {};}};
+        const node={tag, textContent: opts && opts.text != null ? String(opts.text) : '', attrs: opts?.attr || {}, createEl(){return {};}};
         this.nodes.push(node);
         return node;
       },
@@ -27,7 +27,7 @@ mock.Modal = class Modal {
       getAttribute(name){ return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null; }
     };
   }
-  open(){this.onOpen?.();}
+  open(){mock.lastModal=this;this.onOpen?.();}
   close(){this.onClose?.();}
 };
 mock.FuzzySuggestModal = class FuzzySuggestModal extends mock.Modal {
@@ -60,7 +60,7 @@ mock.Setting = class Setting {
   addText(cb){const c={value:'',inputEl:{focus(){}},setValue(v){this.value=v;return this;},setPlaceholder(v){this.placeholder=v;return this;},onChange(f){this.onChanged=f;return this;}};cb(c);this.text=c;return this;}
   addDropdown(cb){const c={value:'',options:[],addOption(v,t){this.options.push([v,t]);return this;},setValue(v){this.value=v;return this;},onChange(f){this.onChanged=f;return this;},change(v){this.value=v;this.onChanged(v);}};cb(c);this.dropdown=c;return this;}
   addToggle(cb){const c={value:false,setValue(v){this.value=v;return this;},onChange(f){this.onChanged=f;return this;}};cb(c);this.toggle=c;return this;}
-  addButton(cb){const c={setButtonText(v){this.label=v;return this;},setCta(){return this;},setWarning(){return this;},onClick(f){this.click=f;return this;}};cb(c);this.buttons??=[];this.buttons.push(c);return this;}
+  addButton(cb){const c={setButtonText(v){this.label=v;return this;},setCta(){return this;},setWarning(){return this;},setDisabled(v){this.disabled=v;return this;},onClick(f){this.click=f;return this;}};cb(c);this.buttons??=[];this.buttons.push(c);return this;}
   addExtraButton(cb){const c={setIcon(){return this;},setTooltip(){return this;},onClick(f){this.click=f;return this;}};cb(c);this.extra=c;return this;}
 };
 mock.Component = class Component {

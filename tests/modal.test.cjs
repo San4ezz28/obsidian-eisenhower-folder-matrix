@@ -76,6 +76,36 @@ const app={vault:{
   assert.equal(mock.settings.some(s=>s.name==='Matrix settings'),false); // title is not a Setting
   assert.equal(mock.settings.some(s=>s.name==='Interface language'),true);
   assert.equal(mock.settings.find(s=>s.name==='Interface language').dropdown.value,'en');
+
+  let releaseSave;
+  const saveGate=new Promise(resolve=>{releaseSave=resolve;});
+  const attempts=[];
+  const retryTask=new TaskInputModal(app,'New task','',null,null,async text=>{
+    attempts.push(text);
+    if(attempts.length===1){
+      await saveGate;
+      throw new Error('Task was changed remotely');
+    }
+  });
+  retryTask.onOpen();
+  const taskText=field('Task text').text;
+  taskText.value='Keep the draft';
+  taskText.onChanged(taskText.value);
+  const retrySave=mock.settings.find(s=>s.buttons?.some(b=>b.label==='Save')).buttons[0];
+  const pending=retrySave.click();
+  assert.equal(retrySave.disabled,true);
+  await retrySave.click();
+  assert.deepEqual(attempts,['Keep the draft']);
+  releaseSave();
+  await pending;
+  assert.equal(retrySave.disabled,false);
+  const error=retryTask.contentEl.nodes.find(node=>node.attrs.role==='alert');
+  assert.equal(error.hidden,false);
+  assert.equal(error.textContent,'Task was changed remotely');
+  assert.equal(taskText.value,'Keep the draft');
+  await retrySave.click();
+  assert.deepEqual(attempts,['Keep the draft','Keep the draft']);
+  assert.deepEqual(retryTask.contentEl.nodes,[]);
   mock.language='ru';
-  console.log('PASS modal: conditional rows, native folder/file picker, explicit task file, save validation');
+  console.log('PASS modal: source picker, translations, one pending save and draft-preserving errors');
 })().catch(e=>{console.error(e);process.exitCode=1});

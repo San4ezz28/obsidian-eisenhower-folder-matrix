@@ -1,33 +1,22 @@
 import { App, TAbstractFile, TFile, TFolder, normalizePath } from "obsidian";
-import { MatrixConfig, newId, Source, Task, TaskEdit } from "./types";
+import { MatrixConfig, newId, Source, Task, TaskEdit, ZONES } from "./types";
 import { t } from "./i18n";
 import {
-  isPathInside, makeMatrixNote, normalizeVaultPath, parseTaskLine,
+  hasAmbiguousTaskAnchor, hasMergeConflict, inspectMatrixNote, protectedBlockTokens,
+  isPathInside, makeMatrixNote, normalizeVaultPath,
   readMatrixBlocks, replaceLine, replaceMatrixBlock, rewriteTaskLine, scanMarkdown,
   validSource
 } from "./core";
 
-// Parser anchors: a ^em- id, or any other ^word of 4–64 id characters (65–67 only if it is an em- id).
-const BLOCK_TOKEN = /(?:^|[ \t])(\^([A-Za-z0-9-]{4,67}))(?=[ \t]|$)/g;
-const EM_ANCHOR = /^em-[a-z0-9-]{8,64}$/i;
-const FOREIGN_ANCHOR = /^[A-Za-z0-9-]{4,64}$/;
-
-function findBlockToken(text: string): string | null {
-  const re = new RegExp(BLOCK_TOKEN.source, "g");
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(text)) !== null) {
-    const id = match[2];
-    if (EM_ANCHOR.test(id) || FOREIGN_ANCHOR.test(id)) return match[1];
-  }
-  return null;
-}
+type TaskWriteGuard = (current: string, path: string) => void;
 
 // True only for segments under the source root. The source folder itself may be _fit or a dotfolder.
 function excludedBelowSource(filePath: string, sourcePath: string): boolean {
   const file = normalizeVaultPath(filePath);
   const root = normalizeVaultPath(sourcePath);
-  if (!root || file === root || !file.startsWith(root + "/")) return false;
-  return file.slice(root.length + 1).split("/").some(segment =>
+  if (root && !file.startsWith(root + "/")) return false;
+  const relative = root ? file.slice(root.length + 1) : file;
+  return relative.split("/").some(segment =>
     segment.toLowerCase() === "_fit" || segment.startsWith(".")
   );
 }
@@ -47,15 +36,14 @@ export class MatrixStore {
     const candidate = this.app.vault.getAbstractFileByPath(preferredPath);
     if (candidate instanceof TFile && candidate.extension === "md") {
       const content = await this.app.vault.cachedRead(candidate);
-      const decoded = readMatrixBlocks(content);
-      if (decoded.some(b => b.matrix.id === id)) return candidate;
-      // Preferred note contains the fence, but this block does not decode
-      // (broken JSON or conflict markers). Do not scan the vault or rewrite the file.
-      if (this.damagedMatrixFence(content, decoded.length)) throw new Error(t("matrixDamaged"));
+      const { blocks, damaged } = inspectMatrixNote(content);
+      // Never fall back to another copy when the preferred note has conflicted.
+      if (damaged || hasMergeConflict(content)) throw new Error(t("matrixDamaged"));
+      if (blocks.some(b => b.matrix.id === id)) return candidate;
     }
     const found: TFile[] = [];
     for (const file of this.app.vault.getMarkdownFiles()) {
-      if (file.path === preferredPath) continue;
+      if (file.path === preferredPath || excludedBelowSource(file.path, "")) continue;
       const body = await this.app.vault.cachedRead(file);
       if (!body.includes("```eisenhower-matrix")) continue;
       if (readMatrixBlocks(body).some(b => b.matrix.id === id)) found.push(file);
@@ -68,42 +56,44 @@ export class MatrixStore {
   }
 
   async loadMatrix(file: TFile, id: string): Promise<MatrixConfig> {
-    const content = await this.app.vault.cachedRead(file);
-    const decoded = readMatrixBlocks(content);
-    const blocks = decoded.filter(b => b.matrix.id === id);
-    if (blocks.length === 1) return blocks[0].matrix;
-    // A fence that does not decode is damaged, not a generic missing/corrupt mix. Never write here.
-    if (this.damagedMatrixFence(content, decoded.length)) throw new Error(t("matrixDamaged"));
-    throw new Error(t("matrixCorrupt"));
+    return this.matrixFromContent(await this.app.vault.read(file), id);
   }
 
-  /** True when an eisenhower-matrix opener did not survive readMatrixBlocks (malformed JSON or a conflict). */
-  private damagedMatrixFence(content: string, decodedCount: number): boolean {
-    if (!content.includes("```eisenhower-matrix")) return false;
-    let openings = 0;
-    for (const line of content.split(/\r?\n/)) {
-      if (/^```eisenhower-matrix[ \t]*$/.test(line)) openings++;
+  matrixFromContent(content: string, id: string): MatrixConfig {
+    const { blocks, damaged } = inspectMatrixNote(content);
+    if (damaged || hasMergeConflict(content)) throw new Error(t("matrixDamaged"));
+    const matches = blocks.filter(block => block.matrix.id === id);
+    if (matches.length !== 1) throw new Error(t("matrixCorrupt"));
+    return matches[0].matrix;
+  }
+
+  async updateMatrix(file: TFile, id: string, change: (matrix: MatrixConfig) => MatrixConfig, guard?: (current: string) => void): Promise<void> {
+    await this.app.vault.process(file, current => {
+      guard?.(current);
+      return replaceMatrixBlock(current, id, change);
+    });
+  }
+
+  pathInSource(path: string, source: Source): boolean {
+    if (source.kind === "file") return path === source.path;
+    return isPathInside(path, source.path, source.recursive) && !excludedBelowSource(path, source.path);
+  }
+
+  validateSource(source: Source): TFile | TFolder {
+    if (!validSource(source)) throw new Error(t("sourcePathInvalid"));
+    const file = this.app.vault.getAbstractFileByPath(source.path);
+    if (source.kind === "file") {
+      if (!(file instanceof TFile) || file.extension !== "md") throw new Error(t("fileMissing", "auto", {path: source.path}));
+      return file;
     }
-    return openings > decodedCount;
-  }
-
-  async updateMatrix(file: TFile, id: string, change: (matrix: MatrixConfig) => MatrixConfig): Promise<void> {
-    await this.app.vault.process(file, current => replaceMatrixBlock(current, id, change));
+    if (!(file instanceof TFolder)) throw new Error(t("folderMissing", "auto", {path: source.path}));
+    return file;
   }
 
   async sourceFiles(source: Source): Promise<TFile[]> {
-    if (!validSource(source)) throw new Error(t("sourcePathInvalid"));
-    if (source.kind === "file") {
-      const f = this.app.vault.getAbstractFileByPath(source.path);
-      if (!(f instanceof TFile) || f.extension !== "md") throw new Error(t("fileMissing", "auto", {path: source.path}));
-      return [f];
-    }
-    const folder = this.app.vault.getAbstractFileByPath(source.path);
-    if (!(folder instanceof TFolder)) throw new Error(t("folderMissing", "auto", {path: source.path}));
-    return this.app.vault.getMarkdownFiles().filter(f => {
-      if (!isPathInside(f.path, source.path, source.recursive)) return false;
-      return !excludedBelowSource(f.path, source.path);
-    });
+    const file = this.validateSource(source);
+    if (file instanceof TFile) return [file];
+    return this.app.vault.getMarkdownFiles().filter(f => this.pathInSource(f.path, source));
   }
 
   async loadTasks(source: Source): Promise<Task[]> {
@@ -112,37 +102,58 @@ export class MatrixStore {
     return batches.flat();
   }
 
-  async editTask(task: Task, edit: TaskEdit): Promise<string> {
-    const f = this.app.vault.getAbstractFileByPath(task.path);
-    if (!(f instanceof TFile)) throw new Error(t("taskSourceMissing", "auto", {path: task.path}));
+  private taskFile(path: string): TFile {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile) || file.extension !== "md")
+      throw new Error(t("taskSourceMissing", "auto", {path}));
+    return file;
+  }
+
+  private currentTask(current: string, task: Task): Task {
+    if (hasMergeConflict(current)) throw new Error(t("taskSourceConflict"));
+    const matches = scanMarkdown(current, task.path).filter(candidate => task.anchor
+      ? candidate.anchor === task.anchor
+      : candidate.raw === task.raw);
+    // Re-resolve against current Markdown context and compare the exact last-seen task.
+    // A move up or down the note is harmless if the task is still unique and unchanged.
+    const present = matches[0];
+    if (matches.length !== 1 || present.raw !== task.raw ||
+        (!task.anchor && current.split(/\r?\n/).filter(line => line === task.raw).length !== 1))
+      throw new Error(t("taskChanged"));
+    if (hasAmbiguousTaskAnchor(present.raw)) throw new Error(t("taskIdChanged"));
+    return present;
+  }
+
+  async assertTask(task: Task): Promise<void> {
+    const file = this.taskFile(task.path);
+    const current = await this.app.vault.read(file);
+    if (file.path !== task.path) throw new Error(t("taskChanged"));
+    this.assertTaskInContent(task, current);
+  }
+
+  assertTaskInContent(task: Task, current: string): void {
+    this.currentTask(current, task);
+  }
+
+  async editTask(task: Task, edit: TaskEdit, guard?: TaskWriteGuard): Promise<string> {
+    const file = this.taskFile(task.path);
     const id = task.anchor ?? newId();
-    await this.app.vault.process(f, current => {
-      const lines = current.split(/\r?\n/);
-      const candidateIndices: number[] = [];
-      if (task.anchor) {
-        for (let i = 0; i < lines.length; i++) if (parseTaskLine(lines[i])?.anchor === task.anchor) candidateIndices.push(i);
-      } else {
-        // No anchor: edit only a unique exact line. A repeated raw line is ambiguous
-        // even when the recorded line number still matches one of the copies.
-        for (let i = 0; i < lines.length; i++) if (lines[i] === task.raw) candidateIndices.push(i);
-      }
-      if (candidateIndices.length !== 1) throw new Error(t("taskChanged"));
-      const lineNo = candidateIndices[0];
-      const present = parseTaskLine(lines[lineNo]);
-      if (!present) throw new Error(t("lineNotTask"));
-      if (task.anchor && present.anchor !== task.anchor) throw new Error(t("taskIdMismatch"));
-      if (edit.remove) return replaceLine(current, lineNo, null);
-      const nextLine = rewriteTaskLine(lines[lineNo], edit.done ?? present.done, edit.text ?? present.text, id);
-      return replaceLine(current, lineNo, nextLine);
+    await this.app.vault.process(file, current => {
+      if (file.path !== task.path) throw new Error(t("taskChanged"));
+      guard?.(current, file.path);
+      const present = this.currentTask(current, task);
+      if (edit.remove) return replaceLine(current, present.line, null);
+      const nextLine = rewriteTaskLine(present.raw, edit.done ?? present.done, edit.text, id);
+      return replaceLine(current, present.line, nextLine);
     });
     return id;
   }
 
-  async createTask(config: MatrixConfig, text: string, filePath?: string): Promise<string> {
+  async createTask(config: MatrixConfig, text: string, filePath?: string, guard?: TaskWriteGuard): Promise<string> {
     const normalized = text.trim();
     if (!normalized || /[\r\n]/.test(normalized)) throw new Error(t("singleLineTask"));
-    const blockToken = findBlockToken(normalized);
-    if (blockToken) throw new Error(t("blockTokenInText", "auto", {token: blockToken}));
+    const [blockToken] = protectedBlockTokens(normalized);
+    if (blockToken) throw new Error(t("blockTokenInText", "auto", {token: `^${blockToken.id}`}));
     let path: string;
     if (config.source.kind === "file") path = config.source.path;
     else {
@@ -151,13 +162,15 @@ export class MatrixStore {
       if (!path.endsWith(".md") || !isPathInside(path, config.source.path, config.source.recursive))
         throw new Error(t("taskFileOutside"));
     }
-    // Same predicate as sourceFiles: do not append into a note the matrix will never list.
-    if (excludedBelowSource(path, config.source.path)) throw new Error(t("taskFileOutside"));
+    if (!this.pathInSource(path, config.source)) throw new Error(t("taskFileOutside"));
     const id = newId();
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile) || file.extension !== "md")
       throw new Error(t("existingFileMissing", "auto", {path}));
     await this.app.vault.process(file, current => {
+      if (file.path !== path) throw new Error(t("taskFileOutside"));
+      guard?.(current, file.path);
+      if (hasMergeConflict(current)) throw new Error(t("taskSourceConflict"));
       const eol = current.includes("\r\n") ? "\r\n" : "\n";
       const next = current + (current.length && !current.endsWith("\n") ? eol : "") + `- [ ] ${normalized} ^${id}${eol}`;
       // Throwing here aborts the write, so an invisible task is never appended.
@@ -186,26 +199,56 @@ export class MatrixStore {
       if (moved instanceof TFolder && original.startsWith(oldPath + "/")) return newPath + original.slice(oldPath.length);
       return original;
     };
-    let failed = 0;
+    const redirectTaskKey = (key: string): string => {
+      // Foreign block IDs are keyed by their file path, unlike globally scoped em IDs.
+      const separator = key.lastIndexOf("#^");
+      return separator < 0 ? key : redirect(key.slice(0, separator)) + key.slice(separator);
+    };
+    const taskKeys = (matrix: MatrixConfig): Set<string> => new Set([
+      ...Object.keys(matrix.assignments), ...ZONES.flatMap(zone => matrix.order[zone])
+    ]);
+    const affected = (matrix: MatrixConfig): boolean =>
+      redirect(matrix.source.path) !== matrix.source.path || redirect(matrix.inboxFile) !== matrix.inboxFile ||
+      [...taskKeys(matrix)].some(key => key !== redirectTaskKey(key));
+    const serializedOldPath = JSON.stringify(oldPath).slice(1, -1);
     const reasons: string[] = [];
+    const recordFailure = (file: TFile, error: unknown): void => {
+      reasons.push(`${file.path} — ${error instanceof Error ? error.message : String(error)}`);
+    };
     for (const file of this.app.vault.getMarkdownFiles()) {
-      const txt = await this.app.vault.cachedRead(file);
-      if (!txt.includes("```eisenhower-matrix")) continue;
-      for (const block of readMatrixBlocks(txt)) {
-        const sourcePath = redirect(block.matrix.source.path);
-        const inbox = redirect(block.matrix.inboxFile);
-        if (sourcePath === block.matrix.source.path && inbox === block.matrix.inboxFile) continue;
+      if (excludedBelowSource(file.path, "")) continue;
+      let content: string;
+      try { content = await this.app.vault.cachedRead(file); }
+      catch (error) {
+        recordFailure(file, error);
+        continue;
+      }
+      const { blocks, damaged } = inspectMatrixNote(content);
+      if (damaged) {
+        if (blocks.some(block => affected(block.matrix)) || content.includes(serializedOldPath))
+          recordFailure(file, t("matrixDamaged"));
+        continue;
+      }
+      for (const block of blocks) {
+        if (!affected(block.matrix)) continue;
         try {
-          await this.updateMatrix(file, block.matrix.id, state => ({
-            ...state, source: {...state.source, path: redirect(state.source.path)}, inboxFile: redirect(state.inboxFile)
-          }));
+          await this.updateMatrix(file, block.matrix.id, state => {
+            const keys = taskKeys(state);
+            if (new Set([...keys].map(redirectTaskKey)).size !== keys.size)
+              throw new Error(t("renameAssignmentConflict", state.language));
+            return {
+              ...state,
+              source: { ...state.source, path: redirect(state.source.path) },
+              inboxFile: redirect(state.inboxFile),
+              assignments: Object.fromEntries(Object.entries(state.assignments).map(([key, zone]) => [redirectTaskKey(key), zone])),
+              order: { ...state.order, ...Object.fromEntries(ZONES.map(zone => [zone, state.order[zone].map(redirectTaskKey)])) }
+            };
+          });
         } catch (error) {
-          // One matrix must not stop the rest. Successful writes above stay on disk.
-          failed++;
-          reasons.push(error instanceof Error ? error.message : String(error));
+          recordFailure(file, error);
         }
       }
     }
-    if (failed > 0) throw new Error(t("renamePartial", "auto", {error: `${failed} failed: ${reasons.join("; ")}`}));
+    if (reasons.length) throw new Error(t("renamePartial", "auto", {count: reasons.length, error: reasons.join(" · ")}));
   }
 }

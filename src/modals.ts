@@ -10,6 +10,33 @@ function showError(error: unknown): void {
   new Notice(error instanceof Error ? error.message : String(error), 7000);
 }
 
+function addSubmitButtons(
+  modal: Modal, tr: (key: TranslationKey) => string, submit: () => Promise<void>, warning = false
+): void {
+  const error = modal.contentEl.createEl("p", { cls: "em-error", attr: { role: "alert" } });
+  error.hidden = true;
+  let pending = false;
+  new Setting(modal.contentEl).addButton(button => {
+    if (warning) button.setButtonText(tr("deleteLine")).setWarning();
+    else button.setButtonText(tr("save")).setCta();
+    button.onClick(async () => {
+      if (pending) return;
+      pending = true;
+      button.setDisabled(true);
+      error.hidden = true;
+      try {
+        await submit();
+        modal.close();
+      } catch (e) {
+        error.textContent = e instanceof Error ? e.message : String(e);
+        error.hidden = false;
+        button.setDisabled(false);
+        pending = false;
+      }
+    });
+  }).addButton(button => button.setButtonText(tr("cancel")).onClick(() => modal.close()));
+}
+
 /** A mobile-compatible native Obsidian picker, restricted to existing vault entries. */
 class VaultPathPicker extends FuzzySuggestModal<TAbstractFile> {
   constructor(
@@ -153,31 +180,35 @@ export class MatrixFormModal extends Modal {
     };
     updateSourceRows();
 
-    new Setting(contentEl).addButton(b => b.setButtonText(tr("save")).setCta().onClick(async () => {
-      try {
-        const cleanPath = normalizeVaultPath(path);
+    addSubmitButtons(this, tr, async () => {
+      const cleanPath = normalizeVaultPath(path);
+      const originalSource = this.existing?.source;
+      if (!this.existing) {
         const selected = this.app.vault.getAbstractFileByPath(cleanPath);
         if (!cleanPath || (type === "folder" ? !(selected instanceof TFolder) : !(selected instanceof TFile && selected.extension === "md"))) {
           throw new Error(type === "folder"
             ? tr("sourceFolderRequired")
             : tr("sourceFileRequired"));
         }
-        const source: Source = { kind: type, path: cleanPath, recursive: type === "folder" ? recursive : false };
-        const cleanTaskFile = type === "folder" ? normalizeVaultPath(taskFile) : "";
-        if (cleanTaskFile) {
-          const target = this.app.vault.getAbstractFileByPath(cleanTaskFile);
-          if (!(target instanceof TFile) || target.extension !== "md" ||
-              !isPathInside(target.path, source.path, source.recursive)) {
-            throw new Error(tr("targetOutsideSource"));
-          }
+      }
+      const keepFileSettings = type === "file" && originalSource?.kind === "file";
+      const source: Source = {
+        kind: type, path: cleanPath,
+        recursive: type === "folder" ? recursive : keepFileSettings && originalSource.recursive
+      };
+      const cleanTaskFile = type === "folder" ? normalizeVaultPath(taskFile) : keepFileSettings ? taskFile : "";
+      if (!this.existing && cleanTaskFile) {
+        const target = this.app.vault.getAbstractFileByPath(cleanTaskFile);
+        if (!(target instanceof TFile) || target.extension !== "md" ||
+            !isPathInside(target.path, source.path, source.recursive)) {
+          throw new Error(tr("targetOutsideSource"));
         }
-        const next = this.existing
-          ? { ...this.existing, source, subtasks, language: lang, inboxFile: cleanTaskFile }
-          : createMatrix(source, subtasks, cleanTaskFile, lang);
-        await this.onSubmit(next, normalizeVaultPath(filename));
-        this.close();
-      } catch (e) { showError(e); }
-    })).addButton(b => b.setButtonText(tr("cancel")).onClick(() => this.close()));
+      }
+      const next = this.existing
+        ? { ...this.existing, source, subtasks, language: lang, inboxFile: cleanTaskFile }
+        : createMatrix(source, subtasks, cleanTaskFile, lang);
+      await this.onSubmit(next, normalizeVaultPath(filename));
+    });
   }
   onClose(): void { this.contentEl.empty(); }
 }
@@ -222,21 +253,18 @@ export class TaskInputModal extends Modal {
         }, file => Boolean(this.source?.kind === "folder" &&
           isPathInside(file.path, this.source.path, this.source.recursive)), this.language);
       })).setClass("em-new-task-file");
-    new Setting(el).addButton(b => b.setButtonText(tr("save")).setCta().onClick(async () => {
-      try {
-        if (!text.trim()) throw new Error(tr("emptyTask"));
-        const target = this.suggestedFile === null ? null : normalizeVaultPath(path);
-        if (this.suggestedFile !== null) {
-          const file = this.app.vault.getAbstractFileByPath(target!);
-          if (!(file instanceof TFile) || file.extension !== "md" ||
-              (this.source?.kind === "folder" && !isPathInside(file.path, this.source.path, this.source.recursive))) {
-            throw new Error(tr("selectTaskFile"));
-          }
+    addSubmitButtons(this, tr, async () => {
+      if (!text.trim()) throw new Error(tr("emptyTask"));
+      const target = this.suggestedFile === null ? null : normalizeVaultPath(path);
+      if (target !== null) {
+        const file = this.app.vault.getAbstractFileByPath(target);
+        if (!(file instanceof TFile) || file.extension !== "md" ||
+            (this.source?.kind === "folder" && !isPathInside(file.path, this.source.path, this.source.recursive))) {
+          throw new Error(tr("selectTaskFile"));
         }
-        await this.callback(text, zone, target);
-        this.close();
-      } catch (e) { showError(e); }
-    })).addButton(b => b.setButtonText(tr("cancel")).onClick(() => this.close()));
+      }
+      await this.callback(text, zone, target);
+    });
   }
   onClose(): void { this.contentEl.empty(); }
 }
@@ -256,9 +284,7 @@ export class ConfirmDeleteModal extends Modal {
     const text = this.childCount > 0 ? `${this.taskText} [${this.childCount}]` : this.taskText;
     this.contentEl.createEl("p", { text: t("deleteDescription", this.language, {text}) });
     if (this.childCount > 0) this.contentEl.setAttribute("data-child-count", String(this.childCount));
-    new Setting(this.contentEl).addButton(b => b.setButtonText(tr("deleteLine")).setWarning().onClick(async () => {
-      try { await this.onConfirm(); this.close(); } catch (e) { showError(e); }
-    })).addButton(b => b.setButtonText(tr("cancel")).onClick(() => this.close()));
+    addSubmitButtons(this, tr, this.onConfirm, true);
   }
   onClose(): void { this.contentEl.empty(); }
 }

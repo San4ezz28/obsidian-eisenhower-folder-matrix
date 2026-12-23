@@ -1,9 +1,126 @@
-/* Eisenhower Folder Matrix 0.2.0 – generated. Do not edit. */
+/* Eisenhower Folder Matrix 0.3.0 – generated. Do not edit. */
 const __modules = {
+"src/anchors.ts": function(module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.taskAnchorPreview = exports.TaskAnchorPreview = void 0;
+exports.hideRenderedTaskAnchors = hideRenderedTaskAnchors;
+const view_1 = require("@codemirror/view");
+const obsidian_1 = require("obsidian");
+const core_1 = require("./core");
+const hiddenAnchor = view_1.Decoration.replace({});
+function taskAnchorDecorations(view) {
+    const source = view.state.doc.toString();
+    if (!source.includes("^"))
+        return view_1.Decoration.none;
+    const ranges = [];
+    for (const task of (0, core_1.scanMarkdown)(source, "")) {
+        const start = view.state.doc.line(task.line + 1).from;
+        for (const anchor of (0, core_1.taskBlockTokens)(task.raw)) {
+            ranges.push(hiddenAnchor.range(start + anchor.start, start + anchor.end));
+        }
+    }
+    return view_1.Decoration.set(ranges);
+}
+class TaskAnchorPreview {
+    constructor(view) {
+        this.anchors = view_1.Decoration.none;
+        this.livePreview = false;
+        this.decorations = view_1.Decoration.none;
+        this.refresh(view, true);
+    }
+    update(update) {
+        if (update.docChanged || update.selectionSet || update.viewportChanged ||
+            this.livePreview !== Boolean(update.state.field(obsidian_1.editorLivePreviewField, false))) {
+            this.refresh(update.view, update.docChanged);
+        }
+    }
+    refresh(view, docChanged) {
+        const livePreview = Boolean(view.state.field(obsidian_1.editorLivePreviewField, false));
+        if (livePreview && (docChanged || !this.livePreview))
+            this.anchors = taskAnchorDecorations(view);
+        this.livePreview = livePreview;
+        if (!livePreview) {
+            this.anchors = this.decorations = view_1.Decoration.none;
+            return;
+        }
+        const ranges = [];
+        const selections = view.state.selection.ranges;
+        for (const { from: start, to: end } of view.visibleRanges) {
+            this.anchors.between(start, end, (from, to, decoration) => {
+                if (from < start || to > end)
+                    return;
+                // Reveal the source token as soon as the user reaches it with the cursor or a selection.
+                if (selections.some(selection => selection.from <= to && selection.to >= from))
+                    return;
+                ranges.push(decoration.range(from, to));
+            });
+        }
+        this.decorations = view_1.Decoration.set(ranges);
+    }
+}
+exports.TaskAnchorPreview = TaskAnchorPreview;
+exports.taskAnchorPreview = view_1.ViewPlugin.fromClass(TaskAnchorPreview, {
+    decorations: preview => preview.decorations
+});
+const TASK_ITEM = "li.task-list-item";
+const SKIP_TEXT_IN = "ul, ol, pre, code, a, script, style, svg, .internal-embed, .em-reading-task-anchor";
+function textNodes(parent) {
+    const nodes = [];
+    parent.childNodes.forEach(node => {
+        if (node.nodeType === node.TEXT_NODE)
+            nodes.push(node);
+        if (node.nodeType !== node.ELEMENT_NODE)
+            return;
+        const element = node;
+        if (!element.matches(SKIP_TEXT_IN))
+            nodes.push(...textNodes(element));
+    });
+    return nodes;
+}
+function hideRenderedTaskAnchors(root, context) {
+    const candidates = [];
+    const items = Array.from(root.querySelectorAll(TASK_ITEM));
+    if (root.matches(TASK_ITEM))
+        items.unshift(root);
+    for (const item of items) {
+        const tokens = textNodes(item).flatMap(node => (0, core_1.blockTokens)(node.data)
+            .filter(token => token.em).map(token => ({ node, ...token })));
+        if (tokens.length === 1)
+            candidates.push(tokens[0]);
+    }
+    if (!candidates.length)
+        return;
+    // Obsidian already handles normal trailing block IDs. Confirm any literal candidate against
+    // the Markdown source before hiding it, since escaped caret words can also be visible in HTML.
+    const section = context.getSectionInfo(root);
+    if (!section)
+        return;
+    const anchors = new Set((0, core_1.scanMarkdown)(section.text, context.sourcePath).map(task => task.anchor));
+    const source = section.text.toLowerCase();
+    for (const { node, id, start, end } of candidates) {
+        const normalized = id.toLowerCase();
+        if (!anchors.has(normalized))
+            continue;
+        const token = `^${normalized}`;
+        if (source.indexOf(token) !== source.lastIndexOf(token))
+            continue;
+        const span = node.ownerDocument.createElement("span");
+        span.className = "em-reading-task-anchor";
+        const tail = node.splitText(start);
+        tail.splitText(end - start);
+        tail.replaceWith(span);
+        span.appendChild(tail);
+    }
+}
+
+},
 "src/core.ts": function(module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.FENCE = void 0;
+exports.blockTokens = blockTokens;
+exports.protectedBlockTokens = protectedBlockTokens;
 exports.normalizeVaultPath = normalizeVaultPath;
 exports.isPathInside = isPathInside;
 exports.validSource = validSource;
@@ -14,8 +131,12 @@ exports.matrixHelpCallout = matrixHelpCallout;
 exports.convertLegacyHelp = convertLegacyHelp;
 exports.validateMatrix = validateMatrix;
 exports.decodeMatrix = decodeMatrix;
+exports.hasMergeConflict = hasMergeConflict;
+exports.inspectMatrixNote = inspectMatrixNote;
 exports.readMatrixBlocks = readMatrixBlocks;
 exports.replaceMatrixBlock = replaceMatrixBlock;
+exports.hasAmbiguousTaskAnchor = hasAmbiguousTaskAnchor;
+exports.taskBlockTokens = taskBlockTokens;
 exports.parseTaskLine = parseTaskLine;
 exports.ephemeralId = ephemeralId;
 exports.scanMarkdown = scanMarkdown;
@@ -34,14 +155,12 @@ function splitQuotePrefix(line) {
     const prefix = /^([ \t]*(?:>[ \t]?)+)/.exec(line)?.[1] || "";
     return { prefix, body: line.slice(prefix.length) };
 }
-const MATRIX_FENCE = /(^|\n)(```eisenhower-matrix[ \t]*\r?\n)([\s\S]*?)(\r?\n```)(?=\r?\n|$)/g;
 const MATRIX_KEYS = ["version", "id", "source", "inboxFile", "subtasks", "language", "assignments", "order"];
 const SOURCE_KEYS = ["kind", "path", "recursive"];
-// ^em- ids are anchors anywhere on the line. Any other ^token of 4-64 id characters is a
-// foreign Obsidian block id only when it is the last token (trailing whitespace allowed).
-const BLOCK_TOKEN = /(?:^|[ \t])(\^([A-Za-z0-9-]{4,67}))(?=[ \t]|$)/g;
+// Obsidian block IDs can be as short as one character. Foreign IDs anchor the
+// task only when they are the final token.
+const BLOCK_TOKEN = /(?:^|[ \t])(\^([A-Za-z0-9-]+))(?=[ \t]|$)/g;
 const EM_ANCHOR = /^em-[a-z0-9-]{8,64}$/i;
-const FOREIGN_ANCHOR = /^[A-Za-z0-9-]{4,64}$/;
 function blockTokens(text) {
     const tokens = [];
     const re = new RegExp(BLOCK_TOKEN.source, "g");
@@ -49,8 +168,6 @@ function blockTokens(text) {
     while ((match = re.exec(text)) !== null) {
         const id = match[2];
         const em = EM_ANCHOR.test(id);
-        if (!em && !FOREIGN_ANCHOR.test(id))
-            continue;
         const start = match.index + match[0].length - match[1].length;
         tokens.push({ id, em, start, end: start + match[1].length });
     }
@@ -63,16 +180,23 @@ function textWithoutToken(text, token) {
 }
 // Obsidian treats a block id as a reference only at the end of the line.
 function trailingForeign(text, tokens) {
-    const found = tokens.filter(token => !token.em && /^[ \t]*$/.test(text.slice(token.end)));
-    return found.length === 1 ? found[0] : null;
+    const last = tokens[tokens.length - 1];
+    return last && !last.em && last.end === text.trimEnd().length ? last : null;
+}
+// Keep the existing guard for caret words while treating short literals such as
+// "2 ^3 times" as ordinary text. A short token at the end can be a block ID.
+function protectedBlockTokens(text) {
+    const end = text.trimEnd().length;
+    return blockTokens(text).filter(token => token.em || token.id.length >= 4 || token.end === end);
 }
 function unknownKeys(value, known) {
     return Object.keys(value).filter(key => !known.includes(key)).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
 }
 function assignUnknown(target, source, known) {
     const bag = source;
-    for (const key of unknownKeys(source, known))
-        target[key] = bag[key];
+    for (const key of unknownKeys(source, known)) {
+        Object.defineProperty(target, key, { value: bag[key], enumerable: true, configurable: true, writable: true });
+    }
 }
 // `.` / `..` / empty segments are traversal. A leading dot hides vault metadata such as .obsidian.
 // _fit and other scan exclusions are intentionally not rejected here.
@@ -92,7 +216,7 @@ function isPathInside(path, folder, recursive) {
 }
 function validSource(source) {
     const path = source?.path ? normalizeVaultPath(source.path) : "";
-    if (!path || unsafeVaultPath(path))
+    if (!path || unsafeVaultPath(path) || (source.recursive !== undefined && typeof source.recursive !== "boolean"))
         return false;
     return source.kind === "folder" || (source.kind === "file" && source.path.toLowerCase().endsWith(".md"));
 }
@@ -129,23 +253,22 @@ function matrixHelpCallout(language = "auto") {
 }
 /** Opt-in migration: only replace the exact historic hint in a matrix note. */
 function convertLegacyHelp(content) {
-    if (!content.includes(`\`\`\`${exports.FENCE}`))
-        return content;
-    const blocks = readMatrixBlocks(content);
+    const { blocks, legacyHelp, hasHelp } = writableMatrixNote(content);
     if (!blocks.length)
         return content;
-    const existing = /^> \[!info\]- (?:Как пользоваться матрицей|How to use the matrix)\s*$/m;
-    if (existing.test(content))
+    if (hasHelp)
         return content;
-    const callout = matrixHelpCallout(blocks[0].matrix.language);
-    const original = "> Открой заметку в режиме чтения (Reading view). Для изменения настроек нажми ⚙ в самой матрице.";
-    const eol = content.includes("\r\n") ? "\r\n" : "\n";
-    if (content.includes(original))
-        return content.replace(original, callout.replace(/\n/g, eol));
+    if (blocks.length !== 1 || legacyHelp.length > 1)
+        throw new Error((0, i18n_1.t)("notUniqueMatrix"));
+    const { block, eol } = blocks[0];
+    const hint = legacyHelp[0];
+    const callout = matrixHelpCallout(block.matrix.language).replace(/\n/g, hint?.eol || eol);
+    if (hint)
+        return content.slice(0, hint.start) + callout + content.slice(hint.start + LEGACY_HELP.length);
     // No hint, e.g. a matrix created in v0.1.3: insert only on explicit command.
-    const start = content.indexOf(`\`\`\`${exports.FENCE}`);
-    const before = content.slice(0, start).replace(/(?:\r?\n)*$/, "");
-    return before + eol + eol + callout.replace(/\n/g, eol) + eol + eol + content.slice(start);
+    const before = content.slice(0, block.start);
+    const gap = before && !/(?:^|\n)[ \t]*\r?\n$/.test(before) ? eol : "";
+    return before + gap + callout + eol + eol + content.slice(block.start);
 }
 function validateMatrix(value) {
     if (!value || typeof value !== "object")
@@ -188,39 +311,191 @@ function decodeMatrix(text) {
         throw new Error((0, i18n_1.t)("configError", "auto", { error: e instanceof Error ? e.message : String(e) }));
     }
 }
-function readMatrixBlocks(content) {
-    const found = [];
-    for (const match of content.matchAll(new RegExp(MATRIX_FENCE.source, "g"))) {
-        try {
-            found.push({ matrix: decodeMatrix(match[3]), start: match.index, end: match.index + match[0].length });
+const LEGACY_HELP = "> Открой заметку в режиме чтения (Reading view). Для изменения настроек нажми ⚙ в самой матрице.";
+const HELP_CALLOUT = /^> \[!info\]- (?:Как пользоваться матрицей|How to use the matrix)[ \t]*$/;
+function hasMergeConflict(content) {
+    // A line of = can be a Setext underline. The other marker lines also catch incomplete conflicts.
+    return /^\uFEFF?(?:<{7,}|\|{7,}|>{7,})(?:[ \t].*)?$/m.test(content);
+}
+function isEscaped(line, index) {
+    let start = index;
+    while (start > 0 && line[start - 1] === "\\")
+        start--;
+    return (index - start) % 2 === 1;
+}
+function matrixCommentAfter(line, current) {
+    const tokens = /<!--|%%|`+/g;
+    let offset = 0;
+    while (offset < line.length) {
+        if (current) {
+            const closer = current === "<!--" ? "-->" : "%%";
+            const close = line.indexOf(closer, offset);
+            if (close < 0)
+                return current;
+            offset = close + closer.length;
+            current = null;
+            continue;
         }
-        catch { /* malformed blocks handled in UI; never overwrite them */ }
+        tokens.lastIndex = offset;
+        const token = tokens.exec(line);
+        if (!token)
+            break;
+        offset = tokens.lastIndex;
+        if (isEscaped(line, token.index)) {
+            offset = token.index + 1;
+            continue;
+        }
+        if (token[0].startsWith("`")) {
+            const close = closingBacktick(line, token.index, token[0].length);
+            if (close >= 0)
+                offset = close + token[0].length;
+        }
+        else {
+            current = token[0] === "<!--" ? "<!--" : "%%";
+        }
     }
-    return found;
+    return current;
+}
+function scanMatrixNote(content) {
+    const result = { blocks: [], damaged: false, legacyHelp: [], hasHelp: false };
+    if (!content.includes(`\`\`\`${exports.FENCE}`))
+        return result;
+    const lines = content.split(/\r?\n/);
+    let frontmatter = hasClosingFrontmatter(lines);
+    let fence = null;
+    let comment = null;
+    let commentQuoteDepth = 0;
+    let listIndent = 0;
+    let listQuoteDepth = 0;
+    let offset = 0;
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const start = offset;
+        const end = start + line.length;
+        const eol = i === lines.length - 1 ? "" : content[end] === "\r" ? "\r\n" : "\n";
+        offset = end + eol.length;
+        if (frontmatter) {
+            if (i !== 0 && /^(---|\.\.\.)\s*$/.test(line))
+                frontmatter = false;
+            continue;
+        }
+        const { prefix, body } = /^ {0,3}>/.test(line) ? splitQuotePrefix(line) : { prefix: "", body: line };
+        const quoteDepth = prefix.replace(/[^>]/g, "").length;
+        const indent = leadingIndent(body);
+        const blank = body.trim() === "";
+        if (listIndent && (quoteDepth !== listQuoteDepth || (!blank && indent < listIndent)))
+            listIndent = 0;
+        // A fenced example in a list or quote ends when the Markdown container ends.
+        if (fence) {
+            const outOfList = quoteDepth === fence.quoteDepth ? !blank && indent < fence.listIndent
+                : fence.quoteDepth === 0 && leadingIndent(line) < fence.listIndent;
+            if (quoteDepth < fence.quoteDepth || outOfList)
+                fence = null;
+        }
+        if (fence) {
+            const marker = indent <= fence.listIndent + 3 ? fenceMarker(body) : null;
+            if (quoteDepth !== fence.quoteDepth || !marker || marker.char !== fence.char ||
+                marker.size < fence.size || marker.rest.trim())
+                continue;
+            if (fence.matrix) {
+                const { start: blockStart, jsonStart, eol: blockEol } = fence.matrix;
+                const jsonEnd = Math.max(jsonStart, start - (content[start - 2] === "\r" ? 2 : 1));
+                try {
+                    const matrix = decodeMatrix(content.slice(jsonStart, jsonEnd));
+                    result.blocks.push({ block: { matrix, start: blockStart, end }, jsonStart, jsonEnd, eol: blockEol });
+                }
+                catch {
+                    result.damaged = true;
+                }
+            }
+            fence = null;
+            continue;
+        }
+        const marker = indent <= listIndent + 3 ? fenceMarker(body) : null;
+        if (comment && quoteDepth < commentQuoteDepth)
+            comment = null;
+        if (!comment && marker && (marker.char === "~" || !marker.rest.includes("`"))) {
+            fence = { char: marker.char, size: marker.size, quoteDepth, listIndent };
+            if (line.replace(/[ \t]+$/, "") === `\`\`\`${exports.FENCE}`)
+                fence.matrix = { start, jsonStart: offset, eol };
+            continue;
+        }
+        if (!comment) {
+            if (line.trimEnd() === LEGACY_HELP)
+                result.legacyHelp.push({ start, eol });
+            if (HELP_CALLOUT.test(line))
+                result.hasHelp = true;
+            // Space-indented continuation lines can contain fences. Thematic breaks are not list items.
+            if (!/^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,})$/.test(body)) {
+                const item = /^( {0,3}(?:[-+*]|1[.)]))( {1,4})(?=\S)/.exec(body);
+                if (item) {
+                    listIndent = item[0].length;
+                    listQuoteDepth = quoteDepth;
+                }
+            }
+        }
+        if (comment || !/^ {4}|^\t/.test(body)) {
+            if (!comment)
+                commentQuoteDepth = quoteDepth;
+            comment = matrixCommentAfter(line, comment);
+        }
+    }
+    if (fence?.matrix)
+        result.damaged = true;
+    return result;
+}
+function inspectMatrixNote(content) {
+    const { blocks, damaged } = scanMatrixNote(content);
+    return { blocks: blocks.map(found => found.block), damaged };
+}
+function readMatrixBlocks(content) {
+    return inspectMatrixNote(content).blocks;
+}
+function writableMatrixNote(content) {
+    if (hasMergeConflict(content))
+        throw new Error((0, i18n_1.t)("matrixDamaged"));
+    const note = scanMatrixNote(content);
+    if (note.damaged)
+        throw new Error((0, i18n_1.t)("matrixDamaged"));
+    return note;
 }
 function replaceMatrixBlock(content, id, transform) {
-    let matches = 0;
-    // A note that already uses CRLF keeps CRLF inside the replaced JSON. Bytes outside the fence stay as they were.
-    const eol = content.includes("\r\n") ? "\r\n" : "\n";
-    const replaced = content.replace(new RegExp(MATRIX_FENCE.source, "g"), (full, first, startFence, data, endFence) => {
-        const value = decodeMatrix(data); // refuse to write when any matrix block is malformed
-        if (value.id !== id)
-            return full;
-        matches++;
-        const next = validateMatrix(transform(value));
-        if (next.id !== id)
-            throw new Error((0, i18n_1.t)("immutableId"));
-        const json = eol === "\n" ? encodeMatrix(next) : encodeMatrix(next).replace(/\n/g, eol);
-        return first + startFence + json + endFence;
-    });
-    if (matches !== 1)
+    const { blocks } = writableMatrixNote(content);
+    const matches = blocks.filter(found => found.block.matrix.id === id);
+    if (matches.length !== 1)
         throw new Error((0, i18n_1.t)("notUniqueMatrix"));
-    return replaced;
+    const { block, jsonStart, jsonEnd, eol } = matches[0];
+    const next = validateMatrix(transform(block.matrix));
+    if (next.id !== id)
+        throw new Error((0, i18n_1.t)("immutableId"));
+    const json = encodeMatrix(next).replace(/\n/g, eol);
+    return content.slice(0, jsonStart) + json + content.slice(jsonEnd);
 }
 function indentOf(whitespace) { return whitespace.replace(/\t/g, "    ").length; }
+function matchTask(line) {
+    return TASK_LINE.exec(splitQuotePrefix(line).body);
+}
+function hasAmbiguousTaskAnchor(line) {
+    const match = matchTask(line);
+    return Boolean(match && blockTokens(match[6]).filter(token => token.em).length > 1);
+}
+function taskBlockTokens(line) {
+    const match = matchTask(line);
+    if (!match)
+        return [];
+    const text = match[6];
+    const tokens = blockTokens(text);
+    const ids = tokens.filter(token => token.em);
+    if (ids.length > 1)
+        return [];
+    const foreign = trailingForeign(text, tokens);
+    if (foreign)
+        ids.push(foreign);
+    const offset = line.length - text.length;
+    return ids.map(token => ({ ...token, start: offset + token.start, end: offset + token.end }));
+}
 function parseTaskLine(line) {
-    const { body } = splitQuotePrefix(line);
-    const match = TASK_LINE.exec(body);
+    const match = matchTask(line);
     if (!match)
         return null;
     const rawText = match[6];
@@ -277,6 +552,11 @@ function fenceMarker(body) {
 function leadingIndent(line) {
     return indentOf(/^([ \t]*)/.exec(line)?.[1] ?? "");
 }
+function trimListIndent(indents, indent) {
+    while (indents.length && indent < indents[indents.length - 1])
+        indents.pop();
+    return indents[indents.length - 1] ?? 0;
+}
 function isQuoteLine(line) {
     return /^\s*>/.test(line);
 }
@@ -317,7 +597,8 @@ function maskPercentComments(line, inComment) {
             i++;
             continue;
         }
-        if (i + 1 < line.length && line[i] === "%" && line[i + 1] === "%") {
+        if (i + 1 < line.length && line[i] === "%" && line[i + 1] === "%" &&
+            (inComment || !isEscaped(line, i))) {
             inComment = !inComment;
             i += 2;
             continue;
@@ -332,6 +613,7 @@ function scanMarkdown(content, path) {
     const lines = content.split(/\r?\n/);
     const tasks = [];
     const parents = [];
+    const listIndents = [[]];
     let fence = null;
     // A leading --- is frontmatter only when a closing --- or ... exists. Otherwise it is a rule.
     let frontmatter = hasClosingFrontmatter(lines);
@@ -345,7 +627,11 @@ function scanMarkdown(content, path) {
                 frontmatter = false;
             continue;
         }
-        const { body } = splitQuotePrefix(line);
+        // A quote itself can be part of indented code. Resolve the surrounding
+        // list first so nested list items and callouts remain valid Markdown.
+        const indent = leadingIndent(line);
+        const outerList = line.trim() ? trimListIndent(listIndents[0], indent) : 0;
+        const { prefix, body } = indent < outerList + 4 ? splitQuotePrefix(line) : { prefix: "", body: line };
         if (fence) {
             const marker = fenceMarker(body);
             if (marker && marker.char === fence.char && marker.size >= fence.size && !marker.rest.trim())
@@ -357,10 +643,18 @@ function scanMarkdown(content, path) {
                 htmlComment = false;
             continue;
         }
-        if (/^\s*<!--/.test(line)) {
+        if (/^\s*<!--/.test(body)) {
             htmlComment = !line.includes("-->");
             continue;
         }
+        const quoteDepth = prefix.replace(/[^>]/g, "").length;
+        if (listIndents.length > quoteDepth + 1)
+            listIndents.length = quoteDepth + 1;
+        const indents = listIndents[quoteDepth] ?? (listIndents[quoteDepth] = []);
+        const bodyIndent = leadingIndent(body);
+        const listIndent = body.trim() ? trimListIndent(indents, bodyIndent) : 0;
+        if (bodyIndent >= listIndent + 4)
+            continue;
         // %% comments, including multiline ones, are not tasks and must not toggle fences.
         const masked = maskPercentComments(line, percentComment);
         const hidden = (percentComment || line.includes("%%")) && masked.visible.trim() === "";
@@ -389,7 +683,19 @@ function scanMarkdown(content, path) {
         else if (!isQuoteLine(line)) {
             calloutGroup = undefined;
         }
-        const parsed = parseTaskLine(line);
+        const item = /^[ \t]*([-+*]|\d+[.)])([ \t]+)(?=\S)/.exec(body);
+        let padding = 0;
+        if (item && !/^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(body.trimStart())) {
+            // Tabs advance to the next column divisible by four, including after
+            // an ordered list marker. Five or more spaces start list-item code.
+            const markerEnd = bodyIndent + item[1].length;
+            let column = markerEnd;
+            for (const ch of item[2])
+                column += ch === "\t" ? 4 - column % 4 : 1;
+            padding = column - markerEnd;
+            indents.push(markerEnd + (padding <= 4 ? padding : 1));
+        }
+        const parsed = padding <= 4 ? parseTaskLine(line) : null;
         if (!parsed) {
             if (breaksParentStack(line))
                 parents.length = 0;
@@ -424,19 +730,33 @@ function orderedTasks(items, zone, config) {
         return i - j || a.path.localeCompare(b.path) || a.line - b.line;
     });
 }
-function moveAssignment(state, id, to, before) {
+function moveAssignment(state, id, to, before, placement) {
     const next = validateMatrix(state);
     for (const zone of types_1.ZONES)
-        next.order[zone] = next.order[zone].filter(x => x !== id);
+        next.order[zone] = next.order[zone].filter(x => x !== id && x !== placement?.previousId);
     if (to === "inbox")
         delete next.assignments[id];
     else
         next.assignments[id] = to;
-    const index = before ? next.order[to].indexOf(before) : -1;
+    const order = next.order[to];
+    if (placement?.visibleIds && (!before || !order.includes(before))) {
+        // Implicit positions follow the saved order. Save the visible prefix up
+        // to the drop target so the moved task also stays after preceding cards.
+        const visible = placement.visibleIds;
+        const through = before ? visible.indexOf(before) + 1 : visible.length;
+        const known = new Set([...order, id, placement.previousId]);
+        for (const peer of visible.slice(0, through)) {
+            if (known.has(peer))
+                continue;
+            known.add(peer);
+            order.push(peer);
+        }
+    }
+    const index = before ? order.indexOf(before) : -1;
     if (index < 0)
-        next.order[to].push(id);
+        order.push(id);
     else
-        next.order[to].splice(index, 0, id);
+        order.splice(index, 0, id);
     return next;
 }
 // Replace only the target physical line; preserve other text and original EOL bytes.
@@ -449,37 +769,57 @@ function replaceLine(data, line, replacement) {
     const next = replacement === null ? "" : replacement + end;
     return data.slice(0, m.index) + next + data.slice(m.index + m[0].length);
 }
-function formatTaskLine(prefix, match, done, text, anchor) {
-    return `${prefix}${match[1]}${match[2]}${match[3]}[${done ? "x" : " "}]${match[5]}${text.trim()} ^${anchor}`;
-}
 function rewriteTaskLine(raw, done, text, id) {
-    const { prefix, body } = splitQuotePrefix(raw);
-    const match = TASK_LINE.exec(body);
+    const match = matchTask(raw);
     if (!match)
         throw new Error((0, i18n_1.t)("lineNotTask"));
-    if (!text.trim() || /[\r\n]/.test(text))
-        throw new Error((0, i18n_1.t)("taskMustOneLine"));
-    // A caret-word already in the display text may stay, and removing one is allowed.
-    // A new ^word or ^em- token would sit beside the anchor and drop it, so reject before writing.
-    const display = parseTaskLine(raw)?.text ?? "";
-    const kept = new Set(blockTokens(display).map(token => token.id));
-    if (blockTokens(text).some(token => !kept.has(token.id)))
-        throw new Error((0, i18n_1.t)("differentBlockId"));
     const rawText = match[6];
     const tokens = blockTokens(rawText);
     const em = tokens.filter(token => token.em);
-    const foreign = trailingForeign(rawText, tokens);
     if (em.length > 1)
         throw new Error((0, i18n_1.t)("taskIdChanged"));
-    if (em.length === 1) {
-        if (em[0].id.toLowerCase() !== id.toLowerCase())
-            throw new Error((0, i18n_1.t)("taskIdChanged"));
-        return formatTaskLine(prefix, match, done, text, em[0].id.toLowerCase());
+    if (em.length === 1 && em[0].id.toLowerCase() !== id.toLowerCase())
+        throw new Error((0, i18n_1.t)("taskIdChanged"));
+    if (text !== undefined && (!text.trim() || /[\r\n]/.test(text)))
+        throw new Error((0, i18n_1.t)("taskMustOneLine"));
+    const foreign = trailingForeign(rawText, tokens);
+    const anchor = em[0] ?? foreign;
+    const display = anchor ? textWithoutToken(rawText, anchor) : rawText.trim();
+    let nextText = rawText;
+    if (text !== undefined && text.trim() !== display) {
+        // Keep previously visible caret words, including their original occurrence count.
+        const kept = blockTokens(display).map(token => token.id);
+        const edited = text.trim();
+        for (const token of protectedBlockTokens(edited)) {
+            const index = kept.indexOf(token.id);
+            if (index < 0)
+                throw new Error((0, i18n_1.t)("differentBlockId"));
+            kept.splice(index, 1);
+        }
+        const trailingSpace = rawText.slice(rawText.trimEnd().length);
+        nextText = edited;
+        if (anchor) {
+            if (foreign && anchor.em) {
+                // Keep the native link in a legacy line with both IDs, even when
+                // the edited text omits the foreign ID.
+                const editedForeign = trailingForeign(edited, blockTokens(edited));
+                const body = editedForeign?.id === foreign.id
+                    ? edited.slice(0, editedForeign.start).trimEnd() : edited;
+                nextText = `${body ? body + " " : ""}^${anchor.id} ^${foreign.id}`;
+            }
+            else
+                nextText = `${edited} ^${anchor.id}`;
+        }
+        nextText += trailingSpace;
     }
-    // A trailing foreign block id is the anchor. Do not append a second ^em- id beside it.
-    if (foreign)
-        return formatTaskLine(prefix, match, done, text, foreign.id);
-    return formatTaskLine(prefix, match, done, text, id);
+    if (!anchor) {
+        const end = nextText.trimEnd().length;
+        nextText = `${nextText.slice(0, end)} ^${id}${nextText.slice(end)}`;
+    }
+    const textStart = raw.length - rawText.length;
+    const checkbox = textStart - match[5].length - 2;
+    const checkboxValue = done === (match[4].toLowerCase() === "x") ? match[4] : done ? "x" : " ";
+    return raw.slice(0, checkbox) + checkboxValue + raw.slice(checkbox + 1, textStart) + nextText;
 }
 
 },
@@ -500,9 +840,16 @@ exports.EN = {
     retry: "Retry",
     editSource: "Edit source",
     renamePathError: "Couldn't update matrix path: {error}",
-    renamePartial: "Couldn't update every matrix path after the rename: {error}",
+    renamePartial: "Could not check or update {count} matrix entries after the rename. {error}",
     sourceNotFound: "Source note not found.",
     configNotLoaded: "Matrix hasn't loaded yet.",
+    actionSourceChanged: "The matrix source changed. Refresh and try again.",
+    actionAssignmentChanged: "The task's quadrant changed. Refresh and try again.",
+    settingsConflict: "A setting you edited changed in another view or through sync. Reopen settings and try again.",
+    taskAnchorQuadrantFailed: "The task ID was saved in the source note. Its quadrant could not be saved. {error}",
+    taskAddedQuadrantFailed: "The task was added to the source note. Its quadrant could not be saved. {error}",
+    taskDeletedCleanupFailed: "The task was deleted from the source note. Its matrix entry could not be removed. {error}",
+    taskOrderSaveFailed: "The task was saved in the source note. Its position in the matrix could not be saved. {error}",
     duplicateId: "Duplicate block ID found. Fix duplicates in the source notes first.",
     duplicatesWarning: "⚠ Duplicate block IDs detected. Editing these cards is disabled until the IDs are fixed.",
     attachTaskError: "Couldn't link task to its source line: {error}",
@@ -608,6 +955,8 @@ exports.EN = {
     folderMissing: "Folder not found: {path}",
     taskSourceMissing: "Source file unavailable: {path}",
     taskChanged: "The task has changed or matches multiple lines. Refresh and try again.",
+    taskSourceConflict: "The source note has an unresolved Git conflict. Resolve it before changing tasks in this note.",
+    renameAssignmentConflict: "The renamed path already has task assignments. The matrix was not changed.",
     taskIdMismatch: "Task ID mismatch.",
     singleLineTask: "Write the task text on one line.",
     blockTokenInText: "The task text contains a block ID ({token}) and was not added.",
@@ -633,9 +982,16 @@ exports.RU = {
     retry: "Повторить",
     editSource: "Изменить источник",
     renamePathError: "Не удалось обновить путь матрицы: {error}",
-    renamePartial: "Не удалось обновить пути всех матриц после переименования: {error}",
+    renamePartial: "Не удалось проверить или обновить записи матриц после переименования ({count}). {error}",
     sourceNotFound: "Исходный файл не найден.",
     configNotLoaded: "Матрица пока не загружена.",
+    actionSourceChanged: "Источник матрицы изменился. Обнови матрицу и повтори действие.",
+    actionAssignmentChanged: "Квадрант задачи изменился. Обнови матрицу и повтори действие.",
+    settingsConflict: "Одна из изменённых настроек обновилась в другом окне или через синхронизацию. Открой настройки заново.",
+    taskAnchorQuadrantFailed: "Идентификатор задачи сохранён в исходной заметке. Сохранить её квадрант не удалось. {error}",
+    taskAddedQuadrantFailed: "Задача добавлена в исходную заметку. Сохранить её квадрант не удалось. {error}",
+    taskDeletedCleanupFailed: "Задача удалена из исходной заметки. Убрать её запись из матрицы не удалось. {error}",
+    taskOrderSaveFailed: "Задача сохранена в исходной заметке. Сохранить её место в матрице не удалось. {error}",
     duplicateId: "Найден повторяющийся block ID. Сначала исправь дубликаты в исходных заметках.",
     duplicatesWarning: "⚠ Есть повторяющиеся block ID. Редактирование таких карточек отключено до исправления дублей.",
     attachTaskError: "Не удалось привязать задачу к исходной строке: {error}",
@@ -741,6 +1097,8 @@ exports.RU = {
     folderMissing: "Папка не найдена: {path}",
     taskSourceMissing: "Исходный файл недоступен: {path}",
     taskChanged: "Задача изменилась или встречается несколько раз. Обнови матрицу и повтори действие.",
+    taskSourceConflict: "В исходной заметке остался конфликт Git. Разреши его перед изменением задач в этой заметке.",
+    renameAssignmentConflict: "Для нового пути уже есть назначения задач. Матрица не изменена.",
     taskIdMismatch: "ID задачи не совпадает.",
     singleLineTask: "Напиши текст задачи в одну строку.",
     blockTokenInText: "Текст задачи содержит block ID ({token}), поэтому она не добавлена.",
@@ -774,6 +1132,7 @@ function t(key, setting = "auto", params = {}) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 const obsidian_1 = require("obsidian");
+const anchors_1 = require("./anchors");
 const core_1 = require("./core");
 const i18n_1 = require("./i18n");
 const modals_1 = require("./modals");
@@ -782,6 +1141,8 @@ const view_1 = require("./view");
 class EisenhowerPlugin extends obsidian_1.Plugin {
     onload() {
         this.store = new store_1.MatrixStore(this.app);
+        this.registerEditorExtension(anchors_1.taskAnchorPreview);
+        this.registerMarkdownPostProcessor(anchors_1.hideRenderedTaskAnchors);
         this.registerMarkdownCodeBlockProcessor("eisenhower-matrix", (source, el, ctx) => {
             try {
                 const config = (0, core_1.decodeMatrix)(source);
@@ -868,6 +1229,34 @@ const i18n_1 = require("./i18n");
 const types_1 = require("./types");
 function showError(error) {
     new obsidian_1.Notice(error instanceof Error ? error.message : String(error), 7000);
+}
+function addSubmitButtons(modal, tr, submit, warning = false) {
+    const error = modal.contentEl.createEl("p", { cls: "em-error", attr: { role: "alert" } });
+    error.hidden = true;
+    let pending = false;
+    new obsidian_1.Setting(modal.contentEl).addButton(button => {
+        if (warning)
+            button.setButtonText(tr("deleteLine")).setWarning();
+        else
+            button.setButtonText(tr("save")).setCta();
+        button.onClick(async () => {
+            if (pending)
+                return;
+            pending = true;
+            button.setDisabled(true);
+            error.hidden = true;
+            try {
+                await submit();
+                modal.close();
+            }
+            catch (e) {
+                error.textContent = e instanceof Error ? e.message : String(e);
+                error.hidden = false;
+                button.setDisabled(false);
+                pending = false;
+            }
+        });
+    }).addButton(button => button.setButtonText(tr("cancel")).onClick(() => modal.close()));
 }
 /** A mobile-compatible native Obsidian picker, restricted to existing vault entries. */
 class VaultPathPicker extends obsidian_1.FuzzySuggestModal {
@@ -994,34 +1383,35 @@ class MatrixFormModal extends obsidian_1.Modal {
             sourceInput.setPlaceholder(folderMode ? tr("chooseFolder") : tr("chooseFile"));
         };
         updateSourceRows();
-        new obsidian_1.Setting(contentEl).addButton(b => b.setButtonText(tr("save")).setCta().onClick(async () => {
-            try {
-                const cleanPath = (0, core_1.normalizeVaultPath)(path);
+        addSubmitButtons(this, tr, async () => {
+            const cleanPath = (0, core_1.normalizeVaultPath)(path);
+            const originalSource = this.existing?.source;
+            if (!this.existing) {
                 const selected = this.app.vault.getAbstractFileByPath(cleanPath);
                 if (!cleanPath || (type === "folder" ? !(selected instanceof obsidian_1.TFolder) : !(selected instanceof obsidian_1.TFile && selected.extension === "md"))) {
                     throw new Error(type === "folder"
                         ? tr("sourceFolderRequired")
                         : tr("sourceFileRequired"));
                 }
-                const source = { kind: type, path: cleanPath, recursive: type === "folder" ? recursive : false };
-                const cleanTaskFile = type === "folder" ? (0, core_1.normalizeVaultPath)(taskFile) : "";
-                if (cleanTaskFile) {
-                    const target = this.app.vault.getAbstractFileByPath(cleanTaskFile);
-                    if (!(target instanceof obsidian_1.TFile) || target.extension !== "md" ||
-                        !(0, core_1.isPathInside)(target.path, source.path, source.recursive)) {
-                        throw new Error(tr("targetOutsideSource"));
-                    }
+            }
+            const keepFileSettings = type === "file" && originalSource?.kind === "file";
+            const source = {
+                kind: type, path: cleanPath,
+                recursive: type === "folder" ? recursive : keepFileSettings && originalSource.recursive
+            };
+            const cleanTaskFile = type === "folder" ? (0, core_1.normalizeVaultPath)(taskFile) : keepFileSettings ? taskFile : "";
+            if (!this.existing && cleanTaskFile) {
+                const target = this.app.vault.getAbstractFileByPath(cleanTaskFile);
+                if (!(target instanceof obsidian_1.TFile) || target.extension !== "md" ||
+                    !(0, core_1.isPathInside)(target.path, source.path, source.recursive)) {
+                    throw new Error(tr("targetOutsideSource"));
                 }
-                const next = this.existing
-                    ? { ...this.existing, source, subtasks, language: lang, inboxFile: cleanTaskFile }
-                    : (0, core_1.createMatrix)(source, subtasks, cleanTaskFile, lang);
-                await this.onSubmit(next, (0, core_1.normalizeVaultPath)(filename));
-                this.close();
             }
-            catch (e) {
-                showError(e);
-            }
-        })).addButton(b => b.setButtonText(tr("cancel")).onClick(() => this.close()));
+            const next = this.existing
+                ? { ...this.existing, source, subtasks, language: lang, inboxFile: cleanTaskFile }
+                : (0, core_1.createMatrix)(source, subtasks, cleanTaskFile, lang);
+            await this.onSubmit(next, (0, core_1.normalizeVaultPath)(filename));
+        });
     }
     onClose() { this.contentEl.empty(); }
 }
@@ -1069,25 +1459,19 @@ class TaskInputModal extends obsidian_1.Modal {
                 }, file => Boolean(this.source?.kind === "folder" &&
                     (0, core_1.isPathInside)(file.path, this.source.path, this.source.recursive)), this.language);
             })).setClass("em-new-task-file");
-        new obsidian_1.Setting(el).addButton(b => b.setButtonText(tr("save")).setCta().onClick(async () => {
-            try {
-                if (!text.trim())
-                    throw new Error(tr("emptyTask"));
-                const target = this.suggestedFile === null ? null : (0, core_1.normalizeVaultPath)(path);
-                if (this.suggestedFile !== null) {
-                    const file = this.app.vault.getAbstractFileByPath(target);
-                    if (!(file instanceof obsidian_1.TFile) || file.extension !== "md" ||
-                        (this.source?.kind === "folder" && !(0, core_1.isPathInside)(file.path, this.source.path, this.source.recursive))) {
-                        throw new Error(tr("selectTaskFile"));
-                    }
+        addSubmitButtons(this, tr, async () => {
+            if (!text.trim())
+                throw new Error(tr("emptyTask"));
+            const target = this.suggestedFile === null ? null : (0, core_1.normalizeVaultPath)(path);
+            if (target !== null) {
+                const file = this.app.vault.getAbstractFileByPath(target);
+                if (!(file instanceof obsidian_1.TFile) || file.extension !== "md" ||
+                    (this.source?.kind === "folder" && !(0, core_1.isPathInside)(file.path, this.source.path, this.source.recursive))) {
+                    throw new Error(tr("selectTaskFile"));
                 }
-                await this.callback(text, zone, target);
-                this.close();
             }
-            catch (e) {
-                showError(e);
-            }
-        })).addButton(b => b.setButtonText(tr("cancel")).onClick(() => this.close()));
+            await this.callback(text, zone, target);
+        });
     }
     onClose() { this.contentEl.empty(); }
 }
@@ -1108,15 +1492,7 @@ class ConfirmDeleteModal extends obsidian_1.Modal {
         this.contentEl.createEl("p", { text: (0, i18n_1.t)("deleteDescription", this.language, { text }) });
         if (this.childCount > 0)
             this.contentEl.setAttribute("data-child-count", String(this.childCount));
-        new obsidian_1.Setting(this.contentEl).addButton(b => b.setButtonText(tr("deleteLine")).setWarning().onClick(async () => {
-            try {
-                await this.onConfirm();
-                this.close();
-            }
-            catch (e) {
-                showError(e);
-            }
-        })).addButton(b => b.setButtonText(tr("cancel")).onClick(() => this.close()));
+        addSubmitButtons(this, tr, this.onConfirm, true);
     }
     onClose() { this.contentEl.empty(); }
 }
@@ -1131,27 +1507,14 @@ const obsidian_1 = require("obsidian");
 const types_1 = require("./types");
 const i18n_1 = require("./i18n");
 const core_1 = require("./core");
-// Parser anchors: a ^em- id, or any other ^word of 4–64 id characters (65–67 only if it is an em- id).
-const BLOCK_TOKEN = /(?:^|[ \t])(\^([A-Za-z0-9-]{4,67}))(?=[ \t]|$)/g;
-const EM_ANCHOR = /^em-[a-z0-9-]{8,64}$/i;
-const FOREIGN_ANCHOR = /^[A-Za-z0-9-]{4,64}$/;
-function findBlockToken(text) {
-    const re = new RegExp(BLOCK_TOKEN.source, "g");
-    let match;
-    while ((match = re.exec(text)) !== null) {
-        const id = match[2];
-        if (EM_ANCHOR.test(id) || FOREIGN_ANCHOR.test(id))
-            return match[1];
-    }
-    return null;
-}
 // True only for segments under the source root. The source folder itself may be _fit or a dotfolder.
 function excludedBelowSource(filePath, sourcePath) {
     const file = (0, core_1.normalizeVaultPath)(filePath);
     const root = (0, core_1.normalizeVaultPath)(sourcePath);
-    if (!root || file === root || !file.startsWith(root + "/"))
+    if (root && !file.startsWith(root + "/"))
         return false;
-    return file.slice(root.length + 1).split("/").some(segment => segment.toLowerCase() === "_fit" || segment.startsWith("."));
+    const relative = root ? file.slice(root.length + 1) : file;
+    return relative.split("/").some(segment => segment.toLowerCase() === "_fit" || segment.startsWith("."));
 }
 class MatrixStore {
     constructor(app) {
@@ -1170,17 +1533,16 @@ class MatrixStore {
         const candidate = this.app.vault.getAbstractFileByPath(preferredPath);
         if (candidate instanceof obsidian_1.TFile && candidate.extension === "md") {
             const content = await this.app.vault.cachedRead(candidate);
-            const decoded = (0, core_1.readMatrixBlocks)(content);
-            if (decoded.some(b => b.matrix.id === id))
-                return candidate;
-            // Preferred note contains the fence, but this block does not decode
-            // (broken JSON or conflict markers). Do not scan the vault or rewrite the file.
-            if (this.damagedMatrixFence(content, decoded.length))
+            const { blocks, damaged } = (0, core_1.inspectMatrixNote)(content);
+            // Never fall back to another copy when the preferred note has conflicted.
+            if (damaged || (0, core_1.hasMergeConflict)(content))
                 throw new Error((0, i18n_1.t)("matrixDamaged"));
+            if (blocks.some(b => b.matrix.id === id))
+                return candidate;
         }
         const found = [];
         for (const file of this.app.vault.getMarkdownFiles()) {
-            if (file.path === preferredPath)
+            if (file.path === preferredPath || excludedBelowSource(file.path, ""))
                 continue;
             const body = await this.app.vault.cachedRead(file);
             if (!body.includes("```eisenhower-matrix"))
@@ -1197,95 +1559,106 @@ class MatrixStore {
         return found[0];
     }
     async loadMatrix(file, id) {
-        const content = await this.app.vault.cachedRead(file);
-        const decoded = (0, core_1.readMatrixBlocks)(content);
-        const blocks = decoded.filter(b => b.matrix.id === id);
-        if (blocks.length === 1)
-            return blocks[0].matrix;
-        // A fence that does not decode is damaged, not a generic missing/corrupt mix. Never write here.
-        if (this.damagedMatrixFence(content, decoded.length))
+        return this.matrixFromContent(await this.app.vault.read(file), id);
+    }
+    matrixFromContent(content, id) {
+        const { blocks, damaged } = (0, core_1.inspectMatrixNote)(content);
+        if (damaged || (0, core_1.hasMergeConflict)(content))
             throw new Error((0, i18n_1.t)("matrixDamaged"));
-        throw new Error((0, i18n_1.t)("matrixCorrupt"));
+        const matches = blocks.filter(block => block.matrix.id === id);
+        if (matches.length !== 1)
+            throw new Error((0, i18n_1.t)("matrixCorrupt"));
+        return matches[0].matrix;
     }
-    /** True when an eisenhower-matrix opener did not survive readMatrixBlocks (malformed JSON or a conflict). */
-    damagedMatrixFence(content, decodedCount) {
-        if (!content.includes("```eisenhower-matrix"))
-            return false;
-        let openings = 0;
-        for (const line of content.split(/\r?\n/)) {
-            if (/^```eisenhower-matrix[ \t]*$/.test(line))
-                openings++;
-        }
-        return openings > decodedCount;
+    async updateMatrix(file, id, change, guard) {
+        await this.app.vault.process(file, current => {
+            guard?.(current);
+            return (0, core_1.replaceMatrixBlock)(current, id, change);
+        });
     }
-    async updateMatrix(file, id, change) {
-        await this.app.vault.process(file, current => (0, core_1.replaceMatrixBlock)(current, id, change));
+    pathInSource(path, source) {
+        if (source.kind === "file")
+            return path === source.path;
+        return (0, core_1.isPathInside)(path, source.path, source.recursive) && !excludedBelowSource(path, source.path);
     }
-    async sourceFiles(source) {
+    validateSource(source) {
         if (!(0, core_1.validSource)(source))
             throw new Error((0, i18n_1.t)("sourcePathInvalid"));
+        const file = this.app.vault.getAbstractFileByPath(source.path);
         if (source.kind === "file") {
-            const f = this.app.vault.getAbstractFileByPath(source.path);
-            if (!(f instanceof obsidian_1.TFile) || f.extension !== "md")
+            if (!(file instanceof obsidian_1.TFile) || file.extension !== "md")
                 throw new Error((0, i18n_1.t)("fileMissing", "auto", { path: source.path }));
-            return [f];
+            return file;
         }
-        const folder = this.app.vault.getAbstractFileByPath(source.path);
-        if (!(folder instanceof obsidian_1.TFolder))
+        if (!(file instanceof obsidian_1.TFolder))
             throw new Error((0, i18n_1.t)("folderMissing", "auto", { path: source.path }));
-        return this.app.vault.getMarkdownFiles().filter(f => {
-            if (!(0, core_1.isPathInside)(f.path, source.path, source.recursive))
-                return false;
-            return !excludedBelowSource(f.path, source.path);
-        });
+        return file;
+    }
+    async sourceFiles(source) {
+        const file = this.validateSource(source);
+        if (file instanceof obsidian_1.TFile)
+            return [file];
+        return this.app.vault.getMarkdownFiles().filter(f => this.pathInSource(f.path, source));
     }
     async loadTasks(source) {
         const files = await this.sourceFiles(source);
         const batches = await Promise.all(files.map(async (f) => (0, core_1.scanMarkdown)(await this.app.vault.cachedRead(f), f.path)));
         return batches.flat();
     }
-    async editTask(task, edit) {
-        const f = this.app.vault.getAbstractFileByPath(task.path);
-        if (!(f instanceof obsidian_1.TFile))
-            throw new Error((0, i18n_1.t)("taskSourceMissing", "auto", { path: task.path }));
+    taskFile(path) {
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (!(file instanceof obsidian_1.TFile) || file.extension !== "md")
+            throw new Error((0, i18n_1.t)("taskSourceMissing", "auto", { path }));
+        return file;
+    }
+    currentTask(current, task) {
+        if ((0, core_1.hasMergeConflict)(current))
+            throw new Error((0, i18n_1.t)("taskSourceConflict"));
+        const matches = (0, core_1.scanMarkdown)(current, task.path).filter(candidate => task.anchor
+            ? candidate.anchor === task.anchor
+            : candidate.raw === task.raw);
+        // Re-resolve against current Markdown context and compare the exact last-seen task.
+        // A move up or down the note is harmless if the task is still unique and unchanged.
+        const present = matches[0];
+        if (matches.length !== 1 || present.raw !== task.raw ||
+            (!task.anchor && current.split(/\r?\n/).filter(line => line === task.raw).length !== 1))
+            throw new Error((0, i18n_1.t)("taskChanged"));
+        if ((0, core_1.hasAmbiguousTaskAnchor)(present.raw))
+            throw new Error((0, i18n_1.t)("taskIdChanged"));
+        return present;
+    }
+    async assertTask(task) {
+        const file = this.taskFile(task.path);
+        const current = await this.app.vault.read(file);
+        if (file.path !== task.path)
+            throw new Error((0, i18n_1.t)("taskChanged"));
+        this.assertTaskInContent(task, current);
+    }
+    assertTaskInContent(task, current) {
+        this.currentTask(current, task);
+    }
+    async editTask(task, edit, guard) {
+        const file = this.taskFile(task.path);
         const id = task.anchor ?? (0, types_1.newId)();
-        await this.app.vault.process(f, current => {
-            const lines = current.split(/\r?\n/);
-            const candidateIndices = [];
-            if (task.anchor) {
-                for (let i = 0; i < lines.length; i++)
-                    if ((0, core_1.parseTaskLine)(lines[i])?.anchor === task.anchor)
-                        candidateIndices.push(i);
-            }
-            else {
-                // No anchor: edit only a unique exact line. A repeated raw line is ambiguous
-                // even when the recorded line number still matches one of the copies.
-                for (let i = 0; i < lines.length; i++)
-                    if (lines[i] === task.raw)
-                        candidateIndices.push(i);
-            }
-            if (candidateIndices.length !== 1)
+        await this.app.vault.process(file, current => {
+            if (file.path !== task.path)
                 throw new Error((0, i18n_1.t)("taskChanged"));
-            const lineNo = candidateIndices[0];
-            const present = (0, core_1.parseTaskLine)(lines[lineNo]);
-            if (!present)
-                throw new Error((0, i18n_1.t)("lineNotTask"));
-            if (task.anchor && present.anchor !== task.anchor)
-                throw new Error((0, i18n_1.t)("taskIdMismatch"));
+            guard?.(current, file.path);
+            const present = this.currentTask(current, task);
             if (edit.remove)
-                return (0, core_1.replaceLine)(current, lineNo, null);
-            const nextLine = (0, core_1.rewriteTaskLine)(lines[lineNo], edit.done ?? present.done, edit.text ?? present.text, id);
-            return (0, core_1.replaceLine)(current, lineNo, nextLine);
+                return (0, core_1.replaceLine)(current, present.line, null);
+            const nextLine = (0, core_1.rewriteTaskLine)(present.raw, edit.done ?? present.done, edit.text, id);
+            return (0, core_1.replaceLine)(current, present.line, nextLine);
         });
         return id;
     }
-    async createTask(config, text, filePath) {
+    async createTask(config, text, filePath, guard) {
         const normalized = text.trim();
         if (!normalized || /[\r\n]/.test(normalized))
             throw new Error((0, i18n_1.t)("singleLineTask"));
-        const blockToken = findBlockToken(normalized);
+        const [blockToken] = (0, core_1.protectedBlockTokens)(normalized);
         if (blockToken)
-            throw new Error((0, i18n_1.t)("blockTokenInText", "auto", { token: blockToken }));
+            throw new Error((0, i18n_1.t)("blockTokenInText", "auto", { token: `^${blockToken.id}` }));
         let path;
         if (config.source.kind === "file")
             path = config.source.path;
@@ -1296,14 +1669,18 @@ class MatrixStore {
             if (!path.endsWith(".md") || !(0, core_1.isPathInside)(path, config.source.path, config.source.recursive))
                 throw new Error((0, i18n_1.t)("taskFileOutside"));
         }
-        // Same predicate as sourceFiles: do not append into a note the matrix will never list.
-        if (excludedBelowSource(path, config.source.path))
+        if (!this.pathInSource(path, config.source))
             throw new Error((0, i18n_1.t)("taskFileOutside"));
         const id = (0, types_1.newId)();
         const file = this.app.vault.getAbstractFileByPath(path);
         if (!(file instanceof obsidian_1.TFile) || file.extension !== "md")
             throw new Error((0, i18n_1.t)("existingFileMissing", "auto", { path }));
         await this.app.vault.process(file, current => {
+            if (file.path !== path)
+                throw new Error((0, i18n_1.t)("taskFileOutside"));
+            guard?.(current, file.path);
+            if ((0, core_1.hasMergeConflict)(current))
+                throw new Error((0, i18n_1.t)("taskSourceConflict"));
             const eol = current.includes("\r\n") ? "\r\n" : "\n";
             const next = current + (current.length && !current.endsWith("\n") ? eol : "") + `- [ ] ${normalized} ^${id}${eol}`;
             // Throwing here aborts the write, so an invisible task is never appended.
@@ -1335,31 +1712,62 @@ class MatrixStore {
                 return newPath + original.slice(oldPath.length);
             return original;
         };
-        let failed = 0;
+        const redirectTaskKey = (key) => {
+            // Foreign block IDs are keyed by their file path, unlike globally scoped em IDs.
+            const separator = key.lastIndexOf("#^");
+            return separator < 0 ? key : redirect(key.slice(0, separator)) + key.slice(separator);
+        };
+        const taskKeys = (matrix) => new Set([
+            ...Object.keys(matrix.assignments), ...types_1.ZONES.flatMap(zone => matrix.order[zone])
+        ]);
+        const affected = (matrix) => redirect(matrix.source.path) !== matrix.source.path || redirect(matrix.inboxFile) !== matrix.inboxFile ||
+            [...taskKeys(matrix)].some(key => key !== redirectTaskKey(key));
+        const serializedOldPath = JSON.stringify(oldPath).slice(1, -1);
         const reasons = [];
+        const recordFailure = (file, error) => {
+            reasons.push(`${file.path} — ${error instanceof Error ? error.message : String(error)}`);
+        };
         for (const file of this.app.vault.getMarkdownFiles()) {
-            const txt = await this.app.vault.cachedRead(file);
-            if (!txt.includes("```eisenhower-matrix"))
+            if (excludedBelowSource(file.path, ""))
                 continue;
-            for (const block of (0, core_1.readMatrixBlocks)(txt)) {
-                const sourcePath = redirect(block.matrix.source.path);
-                const inbox = redirect(block.matrix.inboxFile);
-                if (sourcePath === block.matrix.source.path && inbox === block.matrix.inboxFile)
+            let content;
+            try {
+                content = await this.app.vault.cachedRead(file);
+            }
+            catch (error) {
+                recordFailure(file, error);
+                continue;
+            }
+            const { blocks, damaged } = (0, core_1.inspectMatrixNote)(content);
+            if (damaged) {
+                if (blocks.some(block => affected(block.matrix)) || content.includes(serializedOldPath))
+                    recordFailure(file, (0, i18n_1.t)("matrixDamaged"));
+                continue;
+            }
+            for (const block of blocks) {
+                if (!affected(block.matrix))
                     continue;
                 try {
-                    await this.updateMatrix(file, block.matrix.id, state => ({
-                        ...state, source: { ...state.source, path: redirect(state.source.path) }, inboxFile: redirect(state.inboxFile)
-                    }));
+                    await this.updateMatrix(file, block.matrix.id, state => {
+                        const keys = taskKeys(state);
+                        if (new Set([...keys].map(redirectTaskKey)).size !== keys.size)
+                            throw new Error((0, i18n_1.t)("renameAssignmentConflict", state.language));
+                        return {
+                            ...state,
+                            source: { ...state.source, path: redirect(state.source.path) },
+                            inboxFile: redirect(state.inboxFile),
+                            assignments: Object.fromEntries(Object.entries(state.assignments).map(([key, zone]) => [redirectTaskKey(key), zone])),
+                            order: { ...state.order, ...Object.fromEntries(types_1.ZONES.map(zone => [zone, state.order[zone].map(redirectTaskKey)])) }
+                        };
+                    });
                 }
                 catch (error) {
-                    // One matrix must not stop the rest. Successful writes above stay on disk.
-                    failed++;
-                    reasons.push(error instanceof Error ? error.message : String(error));
+                    recordFailure(file, error);
                 }
             }
         }
-        if (failed > 0)
-            throw new Error((0, i18n_1.t)("renamePartial", "auto", { error: `${failed} failed: ${reasons.join("; ")}` }));
+        if (reasons.length)
+            throw new Error((0, i18n_1.t)("renamePartial", "auto", { count: reasons.length, error: reasons.join(" · ") }));
     }
 }
 exports.MatrixStore = MatrixStore;
@@ -1401,6 +1809,9 @@ const core_1 = require("./core");
 const modals_1 = require("./modals");
 const types_1 = require("./types");
 const i18n_1 = require("./i18n");
+function sameSource(a, b) {
+    return a.kind === b.kind && a.path === b.path && a.recursive === b.recursive;
+}
 class MatrixView extends obsidian_1.MarkdownRenderChild {
     tr(key, params = {}) {
         return (0, i18n_1.t)(key, this.config?.language || "auto", params);
@@ -1433,6 +1844,7 @@ class MatrixView extends obsidian_1.MarkdownRenderChild {
     onunload() {
         this.unloaded = true;
         this.serial++;
+        this.dragging = undefined;
         if (this.timer !== undefined)
             window.clearTimeout(this.timer);
         this.timer = undefined;
@@ -1471,27 +1883,34 @@ class MatrixView extends obsidian_1.MarkdownRenderChild {
         if (this.unloaded)
             return;
         const serial = ++this.serial;
+        let loaded;
         try {
             const file = await this.host.store.findMatrix(this.id, this.file?.path || this.preferredPath);
             const config = await this.host.store.loadMatrix(file, this.id);
             if (serial !== this.serial || this.unloaded)
                 return;
-            this.file = file;
-            this.config = config; // Allow source settings to be fixed even if the source is missing.
+            loaded = { file, config };
             const tasks = await this.host.store.loadTasks(config.source);
             if (serial !== this.serial || this.unloaded)
                 return;
+            this.file = file;
+            this.config = config;
             this.tasks = tasks;
             const count = new Map();
             for (const task of tasks)
                 if (task.anchor)
-                    count.set(task.anchor, (count.get(task.anchor) || 0) + 1);
+                    count.set(task.id, (count.get(task.id) || 0) + 1);
             this.seenDuplicateIds = new Set([...count].filter(([, n]) => n > 1).map(([id]) => id));
             this.render();
         }
         catch (e) {
             if (serial !== this.serial || this.unloaded)
                 return;
+            if (loaded) {
+                // The matrix may still be edited when its source is missing.
+                this.file = loaded.file;
+                this.config = loaded.config;
+            }
             this.root.empty();
             const error = this.root.createDiv({ cls: "em-error" });
             error.createEl("strong", { text: this.tr("matrixLoadError") });
@@ -1499,8 +1918,9 @@ class MatrixView extends obsidian_1.MarkdownRenderChild {
             const retry = error.createEl("button", { text: this.tr("retry") });
             this.bind(retry, "click", () => void this.refresh());
             if (this.file && this.config) {
+                const context = this.requireConfig();
                 const settings = error.createEl("button", { text: this.tr("editSource"), cls: "em-action-btn" });
-                this.bind(settings, "click", () => this.settings());
+                this.bind(settings, "click", () => this.settings(context));
             }
         }
     }
@@ -1514,164 +1934,264 @@ class MatrixView extends obsidian_1.MarkdownRenderChild {
     }
     action(operation) {
         this.actionDepth++;
-        const job = this.actionTail.then(async () => {
-            try {
-                await operation();
-            }
-            catch (e) {
-                this.notify(e);
-            }
-            finally {
-                this.actionDepth--;
-                if (this.actionDepth === 0)
-                    this.scheduleRefresh(70);
-            }
+        const job = this.actionTail.then(operation).finally(() => {
+            this.actionDepth--;
+            if (this.actionDepth === 0)
+                this.scheduleRefresh(70);
         });
-        this.actionTail = job.then(() => undefined, () => undefined);
+        this.actionTail = job.catch(() => undefined);
         return job;
     }
     requireConfig() {
         if (!this.file || !this.config)
             throw new Error(this.tr("configNotLoaded"));
-        return { config: this.config, file: this.file };
+        return { config: this.config, file: this.file, tasks: this.tasks, duplicates: this.seenDuplicateIds };
     }
-    checkId(task) {
-        if (task.anchor && this.seenDuplicateIds.has(task.anchor))
-            throw new Error(this.tr("duplicateId"));
+    checkId(task, context) {
+        if (context.duplicates.has(task.id))
+            throw new Error((0, i18n_1.t)("duplicateId", context.config.language));
     }
-    async move(task, destination, before) {
-        await this.action(async () => {
-            this.checkId(task);
-            const { file } = this.requireConfig();
+    async checkSharedId(task, current) {
+        if (task.anchor === null || task.id !== task.anchor)
+            return;
+        const tasks = await this.host.store.loadTasks(current.source);
+        if (tasks.filter(candidate => candidate.id === task.id).length > 1)
+            throw new Error((0, i18n_1.t)("duplicateId", current.language));
+    }
+    checkSource(context, current, path) {
+        if (!sameSource(context.config.source, current.source))
+            throw new Error((0, i18n_1.t)("actionSourceChanged", context.config.language));
+        if (!this.host.store.pathInSource(path, current.source))
+            throw new Error((0, i18n_1.t)("sourceOutOfScope", context.config.language));
+    }
+    checkAssignment(context, current, task) {
+        if ((0, core_1.getTaskZone)(task, context.config) !== (0, core_1.getTaskZone)(task, current))
+            throw new Error((0, i18n_1.t)("actionAssignmentChanged", context.config.language));
+    }
+    sourceGuard(file, check) {
+        return (contents, path) => {
+            // A shared note supplies both the matrix and the task snapshot in this transaction.
+            if (path === file.path)
+                check(this.host.store.matrixFromContent(contents, this.id));
+        };
+    }
+    move(task, destination, before, context = this.requireConfig(), dropContext) {
+        return this.action(async () => {
+            this.checkId(task, context);
+            const check = (current) => {
+                this.checkSource(context, current, task.path);
+                this.checkAssignment(context, current, task);
+                if (before) {
+                    this.checkSource(context, current, before.path);
+                    if ((0, core_1.getTaskZone)(before, current) !== destination)
+                        throw new Error((0, i18n_1.t)("actionAssignmentChanged", context.config.language));
+                }
+            };
+            await this.checkSharedId(task, context.config);
+            if (before) {
+                this.checkId(before, dropContext ?? context);
+                await this.host.store.assertTask(before);
+            }
+            const current = await this.host.store.loadMatrix(context.file, this.id);
+            check(current);
             let id;
             try {
                 // Anchored lines keep Task.id as the matrix key (path#^id for a foreign anchor).
                 // A quadrant move must not rewrite a line that already has its anchor.
-                id = task.anchor ? task.id : await this.host.store.editTask(task, {});
+                if (task.anchor) {
+                    await this.host.store.assertTask(task);
+                    id = task.id;
+                }
+                else {
+                    id = await this.host.store.editTask(task, {}, this.sourceGuard(context.file, check));
+                }
             }
             catch (error) {
-                throw new Error(this.tr("attachTaskError", { error: error instanceof Error ? error.message : String(error) }));
+                throw new Error((0, i18n_1.t)("attachTaskError", context.config.language, { error: error instanceof Error ? error.message : String(error) }));
             }
             try {
-                await this.host.store.updateMatrix(file, this.id, current => (0, core_1.moveAssignment)(current, id, destination, before?.id));
-            }
-            catch (error) {
-                throw new Error(this.tr("writeQuadrantError", { error: error instanceof Error ? error.message : String(error) }));
-            }
-        });
-    }
-    async changeTask(task, change) {
-        await this.action(async () => {
-            this.checkId(task);
-            const id = await this.host.store.editTask(task, change);
-            if (change.remove) {
-                const { file } = this.requireConfig();
-                const keys = new Set([task.id, id]);
-                await this.host.store.updateMatrix(file, this.id, current => {
-                    const next = { ...current, assignments: { ...current.assignments }, order: { ...current.order } };
-                    for (const key of keys)
-                        delete next.assignments[key];
-                    for (const zone of types_1.ZONES)
-                        next.order[zone] = next.order[zone].filter(x => !keys.has(x));
-                    return next;
+                await this.host.store.updateMatrix(context.file, this.id, latest => {
+                    check(latest);
+                    const visible = before || dropContext ? this.visibleRootTasks(dropContext ?? context, latest)
+                        .filter(peer => (0, core_1.getTaskZone)(peer, latest) === destination) : undefined;
+                    const visibleIds = visible && (0, core_1.orderedTasks)(visible, destination, latest).map(peer => peer.id);
+                    return (0, core_1.moveAssignment)(latest, id, destination, before?.id, { previousId: task.id, visibleIds });
+                }, contents => {
+                    if (task.anchor && task.path === context.file.path)
+                        this.host.store.assertTaskInContent(task, contents);
+                    if (before?.path === context.file.path)
+                        this.host.store.assertTaskInContent(before, contents);
                 });
             }
+            catch (error) {
+                const key = task.anchor ? "writeQuadrantError" : "taskAnchorQuadrantFailed";
+                throw new Error((0, i18n_1.t)(key, context.config.language, { error: error instanceof Error ? error.message : String(error) }));
+            }
         });
     }
-    newTask(zone) {
-        const { config, file } = this.requireConfig();
+    changeTask(task, change, context = this.requireConfig()) {
+        return this.action(async () => {
+            this.checkId(task, context);
+            const check = (current) => {
+                this.checkSource(context, current, task.path);
+                if (change.remove)
+                    this.checkAssignment(context, current, task);
+            };
+            if (change.remove)
+                await this.checkSharedId(task, context.config);
+            const current = await this.host.store.loadMatrix(context.file, this.id);
+            check(current);
+            const id = await this.host.store.editTask(task, change, this.sourceGuard(context.file, check));
+            const savedPosition = types_1.ZONES.some(zone => current.order[zone].includes(task.id));
+            if (change.remove ? Boolean(task.anchor || savedPosition) : !task.anchor && savedPosition) {
+                try {
+                    await this.host.store.updateMatrix(context.file, this.id, latest => {
+                        check(latest);
+                        const next = { ...latest, assignments: { ...latest.assignments }, order: { ...latest.order } };
+                        if (change.remove)
+                            delete next.assignments[task.id];
+                        for (const zone of types_1.ZONES) {
+                            next.order[zone] = change.remove ? next.order[zone].filter(key => key !== task.id)
+                                : next.order[zone].map(key => key === task.id ? id : key);
+                        }
+                        return next;
+                    });
+                }
+                catch (error) {
+                    const key = change.remove ? "taskDeletedCleanupFailed" : "taskOrderSaveFailed";
+                    this.notify(new Error((0, i18n_1.t)(key, context.config.language, { error: error instanceof Error ? error.message : String(error) })));
+                }
+            }
+        });
+    }
+    newTask(zone, context) {
+        const { config, file } = context;
         const defaultFile = config.source.kind === "file" ? null : config.inboxFile || "";
-        new modals_1.TaskInputModal(this.host.app, this.tr("newTask"), "", zone, defaultFile, async (text, target, path) => {
-            this.checkSourceFile(path);
-            await this.action(async () => {
-                const id = await this.host.store.createTask(config, text, path || undefined);
-                if (target && target !== "inbox")
-                    await this.host.store.updateMatrix(file, this.id, current => (0, core_1.moveAssignment)(current, id, target));
+        new modals_1.TaskInputModal(this.host.app, (0, i18n_1.t)("newTask", config.language), "", zone, defaultFile, (text, target, selected) => this.action(async () => {
+            const path = selected ?? config.source.path;
+            const check = (current) => {
+                this.checkSource(context, current, path);
+                if (defaultFile !== null && selected === defaultFile && current.inboxFile !== defaultFile)
+                    throw new Error((0, i18n_1.t)("actionSourceChanged", config.language));
+            };
+            const current = await this.host.store.loadMatrix(file, this.id);
+            check(current);
+            const id = await this.host.store.createTask(current, text, selected ?? undefined, this.sourceGuard(file, check));
+            if (target && target !== "inbox") {
+                try {
+                    await this.host.store.updateMatrix(file, this.id, latest => {
+                        this.checkSource(context, latest, path);
+                        return (0, core_1.moveAssignment)(latest, id, target);
+                    });
+                }
+                catch (error) {
+                    this.notify(new Error((0, i18n_1.t)("taskAddedQuadrantFailed", config.language, { error: error instanceof Error ? error.message : String(error) })));
+                }
+            }
+        }), config.source, config.language).open();
+    }
+    editTask(task, context) {
+        const { language } = context.config;
+        new modals_1.TaskInputModal(this.host.app, (0, i18n_1.t)("editTask", language), task.text, null, null, (text) => this.changeTask(task, { text }, context), undefined, language).open();
+    }
+    settings(context) {
+        const { config, file } = context;
+        new modals_1.MatrixFormModal(this.host.app, config, next => this.action(async () => {
+            const sourceChanged = !sameSource(config.source, next.source);
+            if (!sourceChanged && next.inboxFile === config.inboxFile && next.subtasks === config.subtasks && next.language === config.language)
+                return;
+            const conflict = () => { throw new Error((0, i18n_1.t)("settingsConflict", config.language)); };
+            const merge = (original, submitted, latest) => {
+                if (original === submitted)
+                    return latest;
+                if (original !== latest && submitted !== latest)
+                    conflict();
+                return submitted;
+            };
+            await this.host.store.updateMatrix(file, this.id, current => {
+                if (sourceChanged && next.source.kind !== current.source.kind && !sameSource(config.source, current.source))
+                    conflict();
+                const source = {
+                    ...current.source,
+                    kind: merge(config.source.kind, next.source.kind, current.source.kind),
+                    path: merge(config.source.path, next.source.path, current.source.path),
+                    recursive: merge(config.source.recursive, next.source.recursive, current.source.recursive)
+                };
+                if (source.kind !== next.source.kind && next.inboxFile !== config.inboxFile)
+                    conflict();
+                const inboxFile = merge(config.inboxFile, next.inboxFile, current.inboxFile);
+                const subtasks = merge(config.subtasks, next.subtasks, current.subtasks);
+                const language = merge(config.language, next.language, current.language);
+                this.host.store.validateSource(source);
+                if (source.kind === "folder" && inboxFile) {
+                    const target = this.host.app.vault.getAbstractFileByPath(inboxFile);
+                    if (!(target instanceof obsidian_1.TFile) || target.extension !== "md" || !this.host.store.pathInSource(inboxFile, source))
+                        throw new Error((0, i18n_1.t)("targetOutsideSource", config.language));
+                }
+                return { ...current, source, inboxFile, subtasks, language };
             });
-        }, config.source, config.language).open();
-    }
-    checkSourceFile(path) {
-        if (path === null)
-            return;
-        const cfg = this.requireConfig().config;
-        if (cfg.source.kind === "folder" && !(0, core_1.isPathInside)(path, cfg.source.path, cfg.source.recursive))
-            throw new Error(this.tr("sourceOutOfScope"));
-    }
-    editTask(task) {
-        new modals_1.TaskInputModal(this.host.app, this.tr("editTask"), task.text, null, null, async (text) => this.changeTask(task, { text }), undefined, this.config?.language).open();
-    }
-    settings() {
-        const { config, file } = this.requireConfig();
-        new modals_1.MatrixFormModal(this.host.app, config, async (next) => {
-            await this.host.store.sourceFiles(next.source); // validate before writing
-            if (next.source.kind === "folder" && next.inboxFile &&
-                !(0, core_1.isPathInside)(next.inboxFile, next.source.path, next.source.recursive))
-                throw new Error(this.tr("targetOutsideSource"));
-            await this.host.store.updateMatrix(file, this.id, current => ({
-                ...current, source: next.source, inboxFile: next.inboxFile, subtasks: next.subtasks, language: next.language
-            }));
-            this.scheduleRefresh(100);
-        }).open();
+        })).open();
     }
     render() {
         this.renderComponent.unload();
         this.renderComponent = new obsidian_1.Component();
         this.renderComponent.load();
-        const config = this.config;
+        const context = this.requireConfig();
+        const { config } = context;
         const root = this.root;
         root.empty();
         const header = root.createDiv({ cls: "em-header" });
         header.createEl("h3", { text: this.tr("matrixTitle") });
         const actions = header.createDiv({ cls: "em-header-actions" });
         const add = actions.createEl("button", { cls: "em-action-btn", text: this.tr("addTask") });
-        this.bind(add, "click", () => this.newTask("inbox"));
+        this.bind(add, "click", () => this.newTask("inbox", context));
         const settings = actions.createEl("button", { cls: "em-action-btn", text: "⚙ " + this.tr("settings") });
-        this.bind(settings, "click", () => this.settings());
+        this.bind(settings, "click", () => this.settings(context));
+        const roots = this.visibleRootTasks(context);
         const tabs = root.createDiv({ cls: "em-mobile-tabs" });
         for (const q of types_1.QUADRANTS) {
-            const count = this.visibleRootTasks().filter(t => (0, core_1.getTaskZone)(t, config) === q).length;
+            const count = roots.filter(t => (0, core_1.getTaskZone)(t, config) === q).length;
             const tab = tabs.createEl("button", { text: `${this.shortName(q)} · ${count}`, cls: `em-tab ${q === this.active ? "em-tab-active" : ""}` });
             this.bind(tab, "click", () => { this.active = q; this.render(); });
         }
         const grid = root.createDiv({ cls: "em-grid" });
-        const roots = this.visibleRootTasks();
         for (const q of types_1.QUADRANTS)
-            this.makeZone(grid, q, roots.filter(t => (0, core_1.getTaskZone)(t, config) === q));
-        this.makeZone(root, "inbox", roots.filter(t => (0, core_1.getTaskZone)(t, config) === "inbox"));
-        this.renderCompleted(root);
+            this.makeZone(grid, q, roots.filter(t => (0, core_1.getTaskZone)(t, config) === q), context);
+        this.makeZone(root, "inbox", roots.filter(t => (0, core_1.getTaskZone)(t, config) === "inbox"), context);
+        this.renderCompleted(root, context);
         if (this.seenDuplicateIds.size)
             root.createDiv({ cls: "em-warning", text: this.tr("duplicatesWarning") });
     }
     shortName(q) {
         return this.tr(({ do: "shortDo", schedule: "shortSchedule", delegate: "shortDelegate", eliminate: "shortEliminate" }[q]));
     }
-    visibleRootTasks() {
-        const config = this.config;
-        const active = this.tasks.filter(t => !t.done);
+    visibleRootTasks(context, config = context.config) {
+        const active = context.tasks.filter(t => !t.done);
         if (config.subtasks === "separate")
             return active;
-        const byId = new Map(this.tasks.map(t => [t.id, t]));
+        const byId = new Map(context.tasks.map(t => [t.id, t]));
         if (config.subtasks === "hidden")
             return active.filter(t => !t.parentId);
         // In nested mode child tasks are rendered inside their nearest unfinished ancestor.
         // A child of a completed parent becomes a visible root, so it won't be lost.
-        return active.filter(t => !t.parentId || !byId.get(t.parentId) || Boolean(byId.get(t.parentId)?.done));
+        return active.filter(t => !t.parentId || context.duplicates.has(t.parentId) ||
+            !byId.get(t.parentId) || Boolean(byId.get(t.parentId)?.done));
     }
-    makeZone(container, zone, items) {
-        const config = this.config;
+    makeZone(container, zone, items, context) {
+        const { config } = context;
         const panel = container.createDiv({ cls: `em-zone em-${zone} ${zone === this.active ? "em-active" : ""}` });
         const heading = panel.createDiv({ cls: "em-zone-heading" });
         heading.createEl("strong", { text: this.tr(zone) });
         const toolbar = heading.createDiv({ cls: "em-zone-toolbar" });
         toolbar.createEl("span", { text: String(items.length), cls: "em-count" });
         const plus = toolbar.createEl("button", { cls: "em-plus", text: "+", attr: { "aria-label": this.tr("addTo", { zone: this.tr(zone) }) } });
-        this.bind(plus, "click", () => this.newTask(zone));
+        this.bind(plus, "click", () => this.newTask(zone, context));
         const list = panel.createDiv({ cls: "em-zone-list" });
         const sorted = (0, core_1.orderedTasks)(items, zone, config);
         if (!sorted.length)
             list.createDiv({ cls: "em-empty", text: this.tr("dragToZone") });
         for (const item of sorted)
-            this.makeCard(list, item, 0, zone);
+            this.makeCard(list, item, 0, context, zone);
         this.bind(panel, "dragover", e => { e.preventDefault(); panel.addClass("em-drag-over"); });
         this.bind(panel, "dragleave", e => {
             if (!(e.relatedTarget instanceof Node) || !panel.contains(e.relatedTarget))
@@ -1680,32 +2200,43 @@ class MatrixView extends obsidian_1.MarkdownRenderChild {
         this.bind(panel, "drop", e => {
             e.preventDefault();
             panel.removeClass("em-drag-over");
-            const id = e.dataTransfer?.getData("text/plain");
-            const task = this.tasks.find(t => t.id === id && !t.done);
-            if (task)
-                void this.move(task, zone);
+            this.drop(e.dataTransfer?.getData("text/plain"), zone, context);
         });
     }
-    openCardMenu(event, task, canMove) {
+    drop(id, zone, context, before) {
+        if (!id || id === before?.id)
+            return;
+        const drag = this.dragging;
+        if (drag?.task.id === id) {
+            void this.move(drag.task, zone, before, drag.context, context).catch(error => this.notify(error));
+            return;
+        }
+        const task = context.tasks.find(t => t.id === id && !t.done);
+        if (task)
+            void this.move(task, zone, before, context, context).catch(error => this.notify(error));
+    }
+    openCardMenu(event, task, canMove, context) {
         const menu = new obsidian_1.Menu();
         if (canMove) {
             for (const zone of types_1.ZONES) {
                 menu.addItem(item => item.setTitle(this.tr("moveTo", { zone: this.tr(zone) }))
-                    .setIcon("arrow-right").onClick(() => { void this.move(task, zone); }));
+                    .setIcon("arrow-right").onClick(() => {
+                    void this.move(task, zone, undefined, context).catch(error => this.notify(error));
+                }));
             }
             menu.addSeparator();
         }
         menu.addItem(item => item.setTitle(this.tr("editText")).setIcon("pencil")
-            .onClick(() => this.editTask(task)));
+            .onClick(() => this.editTask(task, context)));
         menu.addItem(item => item.setTitle(this.tr("openSource")).setIcon("file-text")
             .onClick(() => { void this.host.openTask(task).catch(err => this.notify(err)); }));
-        const childCount = this.tasks.filter(t => t.parentId === task.id).length;
+        const childCount = context.tasks.filter(t => t.parentId === task.id).length;
         menu.addItem(item => item.setTitle(this.tr("deleteTask")).setIcon("trash-2")
-            .onClick(() => new modals_1.ConfirmDeleteModal(this.host.app, task.text, () => this.changeTask(task, { remove: true }), this.config?.language, childCount).open()));
+            .onClick(() => new modals_1.ConfirmDeleteModal(this.host.app, task.text, () => this.changeTask(task, { remove: true }, context), context.config.language, childCount).open()));
         menu.showAtMouseEvent(event);
     }
-    makeCard(holder, task, depth, zone) {
-        const config = this.config;
+    makeCard(holder, task, depth, context, zone) {
+        const { config } = context;
         const card = holder.createDiv({ cls: "em-card" });
         if (depth)
             card.addClass("em-subtask");
@@ -1717,18 +2248,18 @@ class MatrixView extends obsidian_1.MarkdownRenderChild {
             card.draggable = true;
             row.createSpan({ text: "⠿", cls: "em-grip", attr: { title: this.tr("dragCard") } });
             this.bind(card, "dragstart", e => {
+                this.dragging = { task, context };
                 e.dataTransfer?.setData("text/plain", task.id);
                 if (e.dataTransfer)
                     e.dataTransfer.effectAllowed = "move";
             });
+            this.bind(card, "dragend", () => { this.dragging = undefined; });
             this.bind(card, "dragover", e => e.preventDefault());
             this.bind(card, "drop", e => {
                 e.preventDefault();
                 e.stopPropagation();
-                const id = e.dataTransfer?.getData("text/plain");
-                const moving = this.tasks.find(t => t.id === id && !t.done);
-                if (moving && id !== task.id && zone)
-                    void this.move(moving, zone, task);
+                if (zone)
+                    this.drop(e.dataTransfer?.getData("text/plain"), zone, context, task);
             });
         }
         else
@@ -1738,7 +2269,12 @@ class MatrixView extends obsidian_1.MarkdownRenderChild {
             attr: { "aria-label": task.done ? this.tr("markOpen") : this.tr("markDone") }
         });
         checkbox.checked = task.done;
-        this.bind(checkbox, "change", () => void this.changeTask(task, { done: checkbox.checked }));
+        this.bind(checkbox, "change", () => {
+            void this.changeTask(task, { done: checkbox.checked }, context).catch(error => {
+                checkbox.checked = task.done;
+                this.notify(error);
+            });
+        });
         const content = row.createDiv({ cls: "em-card-content" });
         const textEl = content.createDiv({ cls: "em-card-text" });
         // Render links, bold text and Obsidian ==highlights== as Markdown, not raw markers.
@@ -1754,22 +2290,22 @@ class MatrixView extends obsidian_1.MarkdownRenderChild {
         this.bind(more, "click", e => {
             e.preventDefault();
             e.stopPropagation();
-            this.openCardMenu(e, task, canMove);
+            this.openCardMenu(e, task, canMove, context);
         });
         this.bind(card, "dblclick", e => { if (e.target === card || e.target === textEl)
-            this.editTask(task); });
-        if (config.subtasks === "nested" && !task.done) {
-            const children = this.tasks.filter(t => t.parentId === task.id && !t.done)
+            this.editTask(task, context); });
+        if (config.subtasks === "nested" && !task.done && !context.duplicates.has(task.id)) {
+            const children = context.tasks.filter(t => t.parentId === task.id && !t.done)
                 .sort((a, b) => a.line - b.line);
             if (children.length) {
                 const childHolder = card.createDiv({ cls: "em-children" });
                 for (const child of children)
-                    this.makeCard(childHolder, child, depth + 1, zone);
+                    this.makeCard(childHolder, child, depth + 1, context, zone);
             }
         }
     }
-    renderCompleted(root) {
-        const done = this.tasks.filter(t => t.done).sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line);
+    renderCompleted(root, context) {
+        const done = context.tasks.filter(t => t.done).sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line);
         const details = root.createEl("details", { cls: "em-completed" });
         const summary = details.createEl("summary");
         summary.createSpan({ text: "✓ " + this.tr("completed", { count: done.length }) });
@@ -1784,7 +2320,7 @@ class MatrixView extends obsidian_1.MarkdownRenderChild {
             }
             const list = details.createDiv({ cls: "em-completed-list" });
             for (const task of done)
-                this.makeCard(list, task, 0);
+                this.makeCard(list, task, 0, context);
         };
         // Remember the open state, but skip Markdown cards until the section is actually open.
         this.bind(details, "toggle", () => {
@@ -1803,12 +2339,12 @@ exports.MatrixView = MatrixView;
 };
 const __cache = Object.create(null);
 function __load(spec) {
-  if (spec === 'obsidian') return require('obsidian');
   if (!__modules[spec]) throw Error('Cannot find internal module: '+spec);
   if (__cache[spec]) return __cache[spec].exports;
   const item = {exports:{}}; __cache[spec]=item;
   const localRequire = (part) => {
     if (part === 'obsidian') return require('obsidian');
+    if (part === '@codemirror/view') return require('@codemirror/view');
     const from = spec.split('/').slice(0,-1);
     for(const chunk of part.split('/')) {
       if (chunk === '.' || !chunk) continue;

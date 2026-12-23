@@ -10,7 +10,7 @@ obsidianMock.install();
 const { TFile, TFolder } = obsidianMock;
 const { MatrixStore } = require('../src/store.ts');
 const { t } = require('../src/i18n.ts');
-const {createMatrix, makeMatrixNote, readMatrixBlocks} = require('../src/core.ts');
+const {createMatrix, getTaskZone, makeMatrixNote, readMatrixBlocks} = require('../src/core.ts');
 class MockVault {
   constructor(entries){
     this.files = new Map();
@@ -25,6 +25,7 @@ class MockVault {
     return null;
   }
   async cachedRead(file){return this.files.get(file.path).content;}
+  async read(file){return this.files.get(file.path).content;}
   // Apply the modifier only when it returns. A throw leaves the previous bytes in place.
   async process(file, modifier){
     this.processCalls.push(file.path);
@@ -79,6 +80,27 @@ class MockVault {
   const fileConfig=createMatrix({kind:'file',path:source,recursive:false});
   await store.createTask(fileConfig,'Подготовить встречу');
   assert.ok(vault.body(source).includes('Подготовить встречу'));
+
+  const linkedPath = 'Планы 2026/Ссылки.md';
+  const linkedLine = '- [ ] Existing Obsidian link ^qa';
+  const linkedBody = `# Links\r\n\r\n${linkedLine}\r\n`;
+  vault.files.set(linkedPath, {file: new TFile(linkedPath), content: linkedBody});
+  const linkedSource = {kind: 'file', path: linkedPath, recursive: false};
+  const [linkedTask] = await store.loadTasks(linkedSource);
+  assert.equal(linkedTask.id, `${linkedPath}#^qa`);
+  await store.editTask(linkedTask, {text: 'Changed text', done: true});
+  assert.equal(vault.body(linkedPath), '# Links\r\n\r\n- [x] Changed text ^qa\r\n');
+
+  const listPath = 'Планы 2026/Контекст.md';
+  const childLine = '    - [ ] Child ^child';
+  vault.files.set(listPath, {file: new TFile(listPath), content: `- [ ] Parent\r\n${childLine}\r\n`});
+  const listSource = {kind: 'file', path: listPath, recursive: false};
+  const [, child] = await store.loadTasks(listSource);
+  const codeBody = `# Example\r\n\r\n${childLine}\r\n`;
+  vault.files.get(listPath).content = codeBody;
+  assert.deepEqual(await store.loadTasks(listSource), []);
+  await assert.rejects(store.editTask(child, {done: true}), {message: t('taskChanged')});
+  assert.equal(vault.body(listPath), codeBody);
   assert.equal(vault.body(source).startsWith('Заметка без изменения!\r\n'),true);
 
   // A valid preferred note that simply lacks this id still falls through to the vault search.
@@ -121,9 +143,9 @@ class MockVault {
   vault.files.set(badNote,{file:new TFile(badNote),content:makeMatrixNote(badCfg)});
   const badBefore=vault.body(badNote);
   vault.failProcess.add(badNote);
-  const renameDetail='1 failed: process failed: '+badNote;
+  const renameDetail=badNote+' — process failed: '+badNote;
   await assert.rejects(store.rewritePathsAfterRename(new TFolder(newDir), oldDir), err=>{
-    assert.equal(err.message, t('renamePartial','auto',{error:renameDetail}));
+    assert.equal(err.message, t('renamePartial','auto',{count:1,error:renameDetail}));
     assert.match(err.message, /1/);
     return true;
   });
@@ -212,6 +234,103 @@ class MockVault {
   });
   assert.equal(vault.processCalls.length, callsBeforeToken);
   assert.equal(vault.body(workNote), noteBefore);
+
+  // A snapshot may be used after an unrelated edit shifts the task to another line.
+  const syncPath = 'Sync/Tasks.md';
+  const stableLine = '> - [ ] Keep  ^EM-abcdefgh  this  ';
+  const syncEntry = {file: new TFile(syncPath), content: stableLine + '\r\n'};
+  vault.files.set(syncPath, syncEntry);
+  const syncConfig = createMatrix({kind:'file', path:syncPath, recursive:false});
+  const [snapshot] = await store.loadTasks(syncConfig.source);
+  syncEntry.content = 'Title\r\n=======\r\n\r\n' + syncEntry.content;
+  await store.editTask(snapshot, {done:true});
+  assert.equal(syncEntry.content, 'Title\r\n=======\r\n\r\n' + stableLine.replace('[ ]','[x]') + '\r\n');
+
+  // An edit/delete may not overwrite a newer task with the same anchor or edit a hidden copy.
+  for (const body of [
+    '> - [ ] New text ^em-abcdefgh\r\n',
+    '~~~~markdown\r\n' + stableLine + '\r\n~~~~\r\n',
+    '%%\r\n' + stableLine + '\r\n%%\r\n',
+    '> <!--\r\n' + stableLine + '\r\n> -->\r\n'
+  ]) {
+    syncEntry.content = body;
+    await assert.rejects(store.assertTask(snapshot), {message:t('taskChanged')});
+    await assert.rejects(store.editTask(snapshot, {text:'Older draft'}), {message:t('taskChanged')});
+    await assert.rejects(store.editTask(snapshot, {remove:true}), {message:t('taskChanged')});
+    assert.equal(syncEntry.content, body);
+  }
+  const multiId = '- [ ] Ambiguous ^em-abcdefgh ^em-ijklmnop\r\n';
+  syncEntry.content = multiId;
+  const [ambiguous] = await store.loadTasks(syncConfig.source);
+  await assert.rejects(store.editTask(ambiguous, {remove:true}), {message:t('taskIdChanged')});
+  assert.equal(syncEntry.content, multiId);
+
+  const conflictedSource = '<<<<<<< HEAD\r\n' + stableLine + '\r\n=======\r\nOther branch\r\n>>>>>>> remote\r\n';
+  syncEntry.content = conflictedSource;
+  await assert.rejects(store.assertTask(snapshot), {message:t('taskSourceConflict')});
+  await assert.rejects(store.editTask(snapshot, {done:true}), {message:t('taskSourceConflict')});
+  await assert.rejects(store.editTask(snapshot, {remove:true}), {message:t('taskSourceConflict')});
+  await assert.rejects(store.createTask(syncConfig, 'More tasks'), {message:t('taskSourceConflict')});
+  assert.equal(syncEntry.content, conflictedSource);
+
+  // An entire valid matrix on one side of a FIT conflict is still unsafe to write.
+  const conflictMatrixPath = 'Sync/Matrix.md';
+  const conflictMatrixBody = '<<<<<<< HEAD\n' + makeMatrixNote(syncConfig) + '=======\nOther branch\n>>>>>>> remote\n';
+  const conflictMatrix = new TFile(conflictMatrixPath);
+  vault.files.set(conflictMatrixPath, {file:conflictMatrix, content:conflictMatrixBody});
+  let transformed = false;
+  await assert.rejects(store.findMatrix(syncConfig.id, conflictMatrixPath), {message:t('matrixDamaged')});
+  await assert.rejects(store.loadMatrix(conflictMatrix, syncConfig.id), {message:t('matrixDamaged')});
+  await assert.rejects(store.updateMatrix(conflictMatrix, syncConfig.id, state => {
+    transformed = true;
+    return state;
+  }), {message:t('matrixDamaged')});
+  assert.equal(transformed, false);
+  assert.equal(vault.body(conflictMatrixPath), conflictMatrixBody);
+
+  // Automatic matrix lookup must not adopt a FIT conflict copy as the live board.
+  const backupConfig = createMatrix({kind:'file', path:syncPath, recursive:false});
+  const backupPath = '_FIT/Conflict copy.md';
+  vault.files.set(backupPath, {file:new TFile(backupPath), content:makeMatrixNote(backupConfig)});
+  await assert.rejects(store.findMatrix(backupConfig.id, 'Sync/Missing.md'), {message:t('matrixMissing')});
+
+  // File renames preserve the quadrant and order of existing foreign IDs.
+  const renameConfig = createMatrix({kind:'folder', path:'Rename', recursive:true});
+  const oldKey = 'Rename/Old.md#^call1';
+  const newKey = 'Rename/New.md#^call1';
+  renameConfig.assignments[oldKey] = 'do';
+  renameConfig.order.do = ['em-abcdefgh', oldKey];
+  const renameMatrixPath = 'Rename/Matrix.md';
+  const renameMatrix = new TFile(renameMatrixPath);
+  vault.files.set(renameMatrixPath, {file:renameMatrix, content:makeMatrixNote(renameConfig)});
+  const examplePath = 'Rename/Example.md';
+  const example = '~~~~markdown\n' + makeMatrixNote(renameConfig) + '~~~~\n';
+  vault.files.set(examplePath, {file:new TFile(examplePath), content:example});
+  const renameBackupPath = 'Rename/_fit/Matrix.md';
+  const renameBackupBody = makeMatrixNote(renameConfig);
+  vault.files.set(renameBackupPath, {file:new TFile(renameBackupPath), content:renameBackupBody});
+  const renamed = new TFile('Rename/New.md');
+  vault.files.set(renamed.path, {file:renamed, content:'- [ ] Call home ^call1\n'});
+  await store.rewritePathsAfterRename(renamed, 'Rename/Old.md');
+  const stateAfterRename = await store.loadMatrix(renameMatrix, renameConfig.id);
+  const [renamedTask] = (await store.loadTasks(stateAfterRename.source)).filter(task => task.path === renamed.path);
+  assert.equal(getTaskZone(renamedTask, stateAfterRename), 'do');
+  assert.deepEqual(stateAfterRename.order.do, ['em-abcdefgh', newKey]);
+  assert.equal(vault.body(examplePath), example);
+  assert.equal(vault.body(renameBackupPath), renameBackupBody);
+
+  renameConfig.assignments[newKey] = 'schedule';
+  const collision = makeMatrixNote(renameConfig);
+  vault.files.get(renameMatrixPath).content = collision;
+  await assert.rejects(store.rewritePathsAfterRename(renamed, 'Rename/Old.md'), error =>
+    error.message.includes(t('renameAssignmentConflict')));
+  assert.equal(vault.body(renameMatrixPath), collision);
+
+  const malformedRename = makeMatrixNote(renameConfig).replace('"version": 1', '"version": invalid');
+  vault.files.get(renameMatrixPath).content = malformedRename;
+  await assert.rejects(store.rewritePathsAfterRename(renamed, 'Rename/Old.md'), error =>
+    error.message.includes(renameMatrixPath) && error.message.includes(t('matrixDamaged')));
+  assert.equal(vault.body(renameMatrixPath), malformedRename);
 
   console.log('PASS end-to-end mock Vault: scoped scan, create matrix, anchor, quadrant, complete, undo, edit, add, CRLF preservation');
 })().catch(e=>{console.error(e);process.exitCode=1});

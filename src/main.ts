@@ -1,4 +1,5 @@
 import { MarkdownView, Notice, Plugin, TFile } from "obsidian";
+import { hideRenderedTaskAnchors, taskAnchorPreview } from "./anchors";
 import { decodeMatrix, convertLegacyHelp } from "./core";
 import { t } from "./i18n";
 import { MatrixFormModal } from "./modals";
@@ -11,6 +12,8 @@ export default class EisenhowerPlugin extends Plugin {
 
   onload(): void {
     this.store = new MatrixStore(this.app);
+    this.registerEditorExtension(taskAnchorPreview);
+    this.registerMarkdownPostProcessor(hideRenderedTaskAnchors);
     this.registerMarkdownCodeBlockProcessor("eisenhower-matrix", (source, el, ctx) => {
       try {
         const config = decodeMatrix(source);

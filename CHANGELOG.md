@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 — test release
+
+- Reject writes to notes with unresolved Git conflict markers. Resolve task edits against the current Markdown and reject stale or ambiguous task lines.
+- Preserve unrelated changes and unknown fields when saving matrix settings. Update path-based task assignments and order on in-app renames.
+- Hide task block IDs in Live Preview, including native IDs such as `^qa` and `^keep1`. Preserve native block links when editing or assigning tasks.
+- Skip indented code examples while retaining nested checklist items. Keep scanning tasks after an escaped `\%%` marker.
+- Preserve the visible order when dropping before a card with no saved position. Only the moved task receives an ID during the move.
+
 ## 0.2.0 — safer anchors and writes
 
 - A `^em-…` id is recognized anywhere on the task line. A foreign block id counts only as the last token and is preserved. The same foreign id in two files does not share a quadrant (`path#^id`).

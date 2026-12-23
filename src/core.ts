@@ -9,25 +9,22 @@ function splitQuotePrefix(line: string): { prefix: string; body: string } {
   const prefix = /^([ \t]*(?:>[ \t]?)+)/.exec(line)?.[1] || "";
   return { prefix, body: line.slice(prefix.length) };
 }
-const MATRIX_FENCE = /(^|\n)(```eisenhower-matrix[ \t]*\r?\n)([\s\S]*?)(\r?\n```)(?=\r?\n|$)/g;
 const MATRIX_KEYS = ["version", "id", "source", "inboxFile", "subtasks", "language", "assignments", "order"];
 const SOURCE_KEYS = ["kind", "path", "recursive"];
-// ^em- ids are anchors anywhere on the line. Any other ^token of 4-64 id characters is a
-// foreign Obsidian block id only when it is the last token (trailing whitespace allowed).
-const BLOCK_TOKEN = /(?:^|[ \t])(\^([A-Za-z0-9-]{4,67}))(?=[ \t]|$)/g;
+// Obsidian block IDs can be as short as one character. Foreign IDs anchor the
+// task only when they are the final token.
+const BLOCK_TOKEN = /(?:^|[ \t])(\^([A-Za-z0-9-]+))(?=[ \t]|$)/g;
 const EM_ANCHOR = /^em-[a-z0-9-]{8,64}$/i;
-const FOREIGN_ANCHOR = /^[A-Za-z0-9-]{4,64}$/;
 
 interface BlockToken { id: string; em: boolean; start: number; end: number }
 
-function blockTokens(text: string): BlockToken[] {
+export function blockTokens(text: string): BlockToken[] {
   const tokens: BlockToken[] = [];
   const re = new RegExp(BLOCK_TOKEN.source, "g");
   let match: RegExpExecArray | null;
   while ((match = re.exec(text)) !== null) {
     const id = match[2];
     const em = EM_ANCHOR.test(id);
-    if (!em && !FOREIGN_ANCHOR.test(id)) continue;
     const start = match.index + match[0].length - match[1].length;
     tokens.push({ id, em, start, end: start + match[1].length });
   }
@@ -40,15 +37,24 @@ function textWithoutToken(text: string, token: BlockToken): string {
 }
 // Obsidian treats a block id as a reference only at the end of the line.
 function trailingForeign(text: string, tokens: BlockToken[]): BlockToken | null {
-  const found = tokens.filter(token => !token.em && /^[ \t]*$/.test(text.slice(token.end)));
-  return found.length === 1 ? found[0] : null;
+  const last = tokens[tokens.length - 1];
+  return last && !last.em && last.end === text.trimEnd().length ? last : null;
+}
+
+// Keep the existing guard for caret words while treating short literals such as
+// "2 ^3 times" as ordinary text. A short token at the end can be a block ID.
+export function protectedBlockTokens(text: string): BlockToken[] {
+  const end = text.trimEnd().length;
+  return blockTokens(text).filter(token => token.em || token.id.length >= 4 || token.end === end);
 }
 function unknownKeys(value: object, known: readonly string[]): string[] {
   return Object.keys(value).filter(key => !known.includes(key)).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
 }
 function assignUnknown(target: Record<string, unknown>, source: object, known: readonly string[]): void {
   const bag = source as Record<string, unknown>;
-  for (const key of unknownKeys(source, known)) target[key] = bag[key];
+  for (const key of unknownKeys(source, known)) {
+    Object.defineProperty(target, key, { value: bag[key], enumerable: true, configurable: true, writable: true });
+  }
 }
 // `.` / `..` / empty segments are traversal. A leading dot hides vault metadata such as .obsidian.
 // _fit and other scan exclusions are intentionally not rejected here.
@@ -68,7 +74,7 @@ export function isPathInside(path: string, folder: string, recursive: boolean): 
 }
 export function validSource(source: Source): boolean {
   const path = source?.path ? normalizeVaultPath(source.path) : "";
-  if (!path || unsafeVaultPath(path)) return false;
+  if (!path || unsafeVaultPath(path) || (source.recursive !== undefined && typeof source.recursive !== "boolean")) return false;
   return source.kind === "folder" || (source.kind === "file" && source.path.toLowerCase().endsWith(".md"));
 }
 function orderedSource(source: Source, path: string, recursive: boolean): Source {
@@ -104,19 +110,18 @@ export function matrixHelpCallout(language: MatrixConfig["language"] = "auto"): 
 
 /** Opt-in migration: only replace the exact historic hint in a matrix note. */
 export function convertLegacyHelp(content: string): string {
-  if (!content.includes(`\`\`\`${FENCE}`)) return content;
-  const blocks = readMatrixBlocks(content);
+  const { blocks, legacyHelp, hasHelp } = writableMatrixNote(content);
   if (!blocks.length) return content;
-  const existing = /^> \[!info\]- (?:Как пользоваться матрицей|How to use the matrix)\s*$/m;
-  if (existing.test(content)) return content;
-  const callout = matrixHelpCallout(blocks[0].matrix.language);
-  const original = "> Открой заметку в режиме чтения (Reading view). Для изменения настроек нажми ⚙ в самой матрице.";
-  const eol = content.includes("\r\n") ? "\r\n" : "\n";
-  if (content.includes(original)) return content.replace(original, callout.replace(/\n/g, eol));
+  if (hasHelp) return content;
+  if (blocks.length !== 1 || legacyHelp.length > 1) throw new Error(t("notUniqueMatrix"));
+  const { block, eol } = blocks[0];
+  const hint = legacyHelp[0];
+  const callout = matrixHelpCallout(block.matrix.language).replace(/\n/g, hint?.eol || eol);
+  if (hint) return content.slice(0, hint.start) + callout + content.slice(hint.start + LEGACY_HELP.length);
   // No hint, e.g. a matrix created in v0.1.3: insert only on explicit command.
-  const start = content.indexOf(`\`\`\`${FENCE}`);
-  const before = content.slice(0, start).replace(/(?:\r?\n)*$/, "");
-  return before + eol + eol + callout.replace(/\n/g, eol) + eol + eol + content.slice(start);
+  const before = content.slice(0, block.start);
+  const gap = before && !/(?:^|\n)[ \t]*\r?\n$/.test(before) ? eol : "";
+  return before + gap + callout + eol + eol + content.slice(block.start);
 }
 
 export function validateMatrix(value: unknown): MatrixConfig {
@@ -150,34 +155,189 @@ export function decodeMatrix(text: string): MatrixConfig {
   try { return validateMatrix(JSON.parse(text)); }
   catch (e) { throw new Error(t("configError", "auto", {error: e instanceof Error ? e.message : String(e)})); }
 }
-export function readMatrixBlocks(content: string): { matrix: MatrixConfig; start: number; end: number }[] {
-  const found: { matrix: MatrixConfig; start: number; end: number }[] = [];
-  for (const match of content.matchAll(new RegExp(MATRIX_FENCE.source, "g"))) {
-    try { found.push({ matrix: decodeMatrix(match[3]), start: match.index!, end: match.index! + match[0].length }); }
-    catch { /* malformed blocks handled in UI; never overwrite them */ }
-  }
-  return found;
+
+const LEGACY_HELP = "> Открой заметку в режиме чтения (Reading view). Для изменения настроек нажми ⚙ в самой матрице.";
+const HELP_CALLOUT = /^> \[!info\]- (?:Как пользоваться матрицей|How to use the matrix)[ \t]*$/;
+
+interface MatrixBlock { matrix: MatrixConfig; start: number; end: number }
+interface LocatedMatrix { block: MatrixBlock; jsonStart: number; jsonEnd: number; eol: string }
+interface MatrixNoteScan {
+  blocks: LocatedMatrix[];
+  damaged: boolean;
+  legacyHelp: { start: number; eol: string }[];
+  hasHelp: boolean;
 }
+type MarkdownComment = "<!--" | "%%";
+
+export function hasMergeConflict(content: string): boolean {
+  // A line of = can be a Setext underline. The other marker lines also catch incomplete conflicts.
+  return /^\uFEFF?(?:<{7,}|\|{7,}|>{7,})(?:[ \t].*)?$/m.test(content);
+}
+
+function isEscaped(line: string, index: number): boolean {
+  let start = index;
+  while (start > 0 && line[start - 1] === "\\") start--;
+  return (index - start) % 2 === 1;
+}
+
+function matrixCommentAfter(line: string, current: MarkdownComment | null): MarkdownComment | null {
+  const tokens = /<!--|%%|`+/g;
+  let offset = 0;
+  while (offset < line.length) {
+    if (current) {
+      const closer = current === "<!--" ? "-->" : "%%";
+      const close = line.indexOf(closer, offset);
+      if (close < 0) return current;
+      offset = close + closer.length;
+      current = null;
+      continue;
+    }
+    tokens.lastIndex = offset;
+    const token = tokens.exec(line);
+    if (!token) break;
+    offset = tokens.lastIndex;
+    if (isEscaped(line, token.index)) {
+      offset = token.index + 1;
+      continue;
+    }
+    if (token[0].startsWith("`")) {
+      const close = closingBacktick(line, token.index, token[0].length);
+      if (close >= 0) offset = close + token[0].length;
+    } else {
+      current = token[0] === "<!--" ? "<!--" : "%%";
+    }
+  }
+  return current;
+}
+
+function scanMatrixNote(content: string): MatrixNoteScan {
+  const result: MatrixNoteScan = { blocks: [], damaged: false, legacyHelp: [], hasHelp: false };
+  if (!content.includes(`\`\`\`${FENCE}`)) return result;
+  const lines = content.split(/\r?\n/);
+  let frontmatter = hasClosingFrontmatter(lines);
+  let fence: {
+    char: string; size: number; quoteDepth: number; listIndent: number;
+    matrix?: { start: number; jsonStart: number; eol: string };
+  } | null = null;
+  let comment: MarkdownComment | null = null;
+  let commentQuoteDepth = 0;
+  let listIndent = 0;
+  let listQuoteDepth = 0;
+  let offset = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const start = offset;
+    const end = start + line.length;
+    const eol = i === lines.length - 1 ? "" : content[end] === "\r" ? "\r\n" : "\n";
+    offset = end + eol.length;
+    if (frontmatter) {
+      if (i !== 0 && /^(---|\.\.\.)\s*$/.test(line)) frontmatter = false;
+      continue;
+    }
+    const { prefix, body } = /^ {0,3}>/.test(line) ? splitQuotePrefix(line) : { prefix: "", body: line };
+    const quoteDepth = prefix.replace(/[^>]/g, "").length;
+    const indent = leadingIndent(body);
+    const blank = body.trim() === "";
+    if (listIndent && (quoteDepth !== listQuoteDepth || (!blank && indent < listIndent))) listIndent = 0;
+    // A fenced example in a list or quote ends when the Markdown container ends.
+    if (fence) {
+      const outOfList = quoteDepth === fence.quoteDepth ? !blank && indent < fence.listIndent
+        : fence.quoteDepth === 0 && leadingIndent(line) < fence.listIndent;
+      if (quoteDepth < fence.quoteDepth || outOfList) fence = null;
+    }
+    if (fence) {
+      const marker = indent <= fence.listIndent + 3 ? fenceMarker(body) : null;
+      if (quoteDepth !== fence.quoteDepth || !marker || marker.char !== fence.char ||
+          marker.size < fence.size || marker.rest.trim()) continue;
+      if (fence.matrix) {
+        const { start: blockStart, jsonStart, eol: blockEol } = fence.matrix;
+        const jsonEnd = Math.max(jsonStart, start - (content[start - 2] === "\r" ? 2 : 1));
+        try {
+          const matrix = decodeMatrix(content.slice(jsonStart, jsonEnd));
+          result.blocks.push({ block: { matrix, start: blockStart, end }, jsonStart, jsonEnd, eol: blockEol });
+        } catch {
+          result.damaged = true;
+        }
+      }
+      fence = null;
+      continue;
+    }
+    const marker = indent <= listIndent + 3 ? fenceMarker(body) : null;
+    if (comment && quoteDepth < commentQuoteDepth) comment = null;
+    if (!comment && marker && (marker.char === "~" || !marker.rest.includes("`"))) {
+      fence = { char: marker.char, size: marker.size, quoteDepth, listIndent };
+      if (line.replace(/[ \t]+$/, "") === `\`\`\`${FENCE}`) fence.matrix = { start, jsonStart: offset, eol };
+      continue;
+    }
+    if (!comment) {
+      if (line.trimEnd() === LEGACY_HELP) result.legacyHelp.push({ start, eol });
+      if (HELP_CALLOUT.test(line)) result.hasHelp = true;
+      // Space-indented continuation lines can contain fences. Thematic breaks are not list items.
+      if (!/^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,})$/.test(body)) {
+        const item = /^( {0,3}(?:[-+*]|1[.)]))( {1,4})(?=\S)/.exec(body);
+        if (item) {
+          listIndent = item[0].length;
+          listQuoteDepth = quoteDepth;
+        }
+      }
+    }
+    if (comment || !/^ {4}|^\t/.test(body)) {
+      if (!comment) commentQuoteDepth = quoteDepth;
+      comment = matrixCommentAfter(line, comment);
+    }
+  }
+  if (fence?.matrix) result.damaged = true;
+  return result;
+}
+
+export function inspectMatrixNote(content: string): { blocks: MatrixBlock[]; damaged: boolean } {
+  const { blocks, damaged } = scanMatrixNote(content);
+  return { blocks: blocks.map(found => found.block), damaged };
+}
+
+export function readMatrixBlocks(content: string): MatrixBlock[] {
+  return inspectMatrixNote(content).blocks;
+}
+
+function writableMatrixNote(content: string): MatrixNoteScan {
+  if (hasMergeConflict(content)) throw new Error(t("matrixDamaged"));
+  const note = scanMatrixNote(content);
+  if (note.damaged) throw new Error(t("matrixDamaged"));
+  return note;
+}
+
 export function replaceMatrixBlock(content: string, id: string, transform: (current: MatrixConfig) => MatrixConfig): string {
-  let matches = 0;
-  // A note that already uses CRLF keeps CRLF inside the replaced JSON. Bytes outside the fence stay as they were.
-  const eol = content.includes("\r\n") ? "\r\n" : "\n";
-  const replaced = content.replace(new RegExp(MATRIX_FENCE.source, "g"), (full: string, first: string, startFence: string, data: string, endFence: string) => {
-    const value = decodeMatrix(data); // refuse to write when any matrix block is malformed
-    if (value.id !== id) return full;
-    matches++;
-    const next = validateMatrix(transform(value));
-    if (next.id !== id) throw new Error(t("immutableId"));
-    const json = eol === "\n" ? encodeMatrix(next) : encodeMatrix(next).replace(/\n/g, eol);
-    return first + startFence + json + endFence;
-  });
-  if (matches !== 1) throw new Error(t("notUniqueMatrix"));
-  return replaced;
+  const { blocks } = writableMatrixNote(content);
+  const matches = blocks.filter(found => found.block.matrix.id === id);
+  if (matches.length !== 1) throw new Error(t("notUniqueMatrix"));
+  const { block, jsonStart, jsonEnd, eol } = matches[0];
+  const next = validateMatrix(transform(block.matrix));
+  if (next.id !== id) throw new Error(t("immutableId"));
+  const json = encodeMatrix(next).replace(/\n/g, eol);
+  return content.slice(0, jsonStart) + json + content.slice(jsonEnd);
 }
 function indentOf(whitespace: string): number { return whitespace.replace(/\t/g, "    ").length; }
+function matchTask(line: string): RegExpExecArray | null {
+  return TASK_LINE.exec(splitQuotePrefix(line).body);
+}
+export function hasAmbiguousTaskAnchor(line: string): boolean {
+  const match = matchTask(line);
+  return Boolean(match && blockTokens(match[6]).filter(token => token.em).length > 1);
+}
+export function taskBlockTokens(line: string): BlockToken[] {
+  const match = matchTask(line);
+  if (!match) return [];
+  const text = match[6];
+  const tokens = blockTokens(text);
+  const ids = tokens.filter(token => token.em);
+  if (ids.length > 1) return [];
+  const foreign = trailingForeign(text, tokens);
+  if (foreign) ids.push(foreign);
+  const offset = line.length - text.length;
+  return ids.map(token => ({ ...token, start: offset + token.start, end: offset + token.end }));
+}
 export function parseTaskLine(line: string): { text: string; done: boolean; indent: number; anchor: string | null } | null {
-  const { body } = splitQuotePrefix(line);
-  const match = TASK_LINE.exec(body);
+  const match = matchTask(line);
   if (!match) return null;
   const rawText = match[6];
   const tokens = blockTokens(rawText);
@@ -225,6 +385,12 @@ function fenceMarker(body: string): { char: string; size: number; rest: string }
 function leadingIndent(line: string): number {
   return indentOf(/^([ \t]*)/.exec(line)?.[1] ?? "");
 }
+
+function trimListIndent(indents: number[], indent: number): number {
+  while (indents.length && indent < indents[indents.length - 1]) indents.pop();
+  return indents[indents.length - 1] ?? 0;
+}
+
 function isQuoteLine(line: string): boolean {
   return /^\s*>/.test(line);
 }
@@ -261,7 +427,8 @@ function maskPercentComments(line: string, inComment: boolean): { visible: strin
       i++;
       continue;
     }
-    if (i + 1 < line.length && line[i] === "%" && line[i + 1] === "%") {
+    if (i + 1 < line.length && line[i] === "%" && line[i + 1] === "%" &&
+        (inComment || !isEscaped(line, i))) {
       inComment = !inComment;
       i += 2;
       continue;
@@ -275,6 +442,7 @@ export function scanMarkdown(content: string, path: string): Task[] {
   const lines = content.split(/\r?\n/);
   const tasks: Task[] = [];
   const parents: Task[] = [];
+  const listIndents: number[][] = [[]];
   let fence: { char: string; size: number } | null = null;
   // A leading --- is frontmatter only when a closing --- or ... exists. Otherwise it is a rule.
   let frontmatter = hasClosingFrontmatter(lines);
@@ -287,7 +455,11 @@ export function scanMarkdown(content: string, path: string): Task[] {
       if (i !== 0 && /^(---|\.\.\.)\s*$/.test(line)) frontmatter = false;
       continue;
     }
-    const { body } = splitQuotePrefix(line);
+    // A quote itself can be part of indented code. Resolve the surrounding
+    // list first so nested list items and callouts remain valid Markdown.
+    const indent = leadingIndent(line);
+    const outerList = line.trim() ? trimListIndent(listIndents[0], indent) : 0;
+    const { prefix, body } = indent < outerList + 4 ? splitQuotePrefix(line) : { prefix: "", body: line };
     if (fence) {
       const marker = fenceMarker(body);
       if (marker && marker.char === fence.char && marker.size >= fence.size && !marker.rest.trim()) fence = null;
@@ -297,10 +469,16 @@ export function scanMarkdown(content: string, path: string): Task[] {
       if (line.includes("-->")) htmlComment = false;
       continue;
     }
-    if (/^\s*<!--/.test(line)) {
+    if (/^\s*<!--/.test(body)) {
       htmlComment = !line.includes("-->");
       continue;
     }
+    const quoteDepth = prefix.replace(/[^>]/g, "").length;
+    if (listIndents.length > quoteDepth + 1) listIndents.length = quoteDepth + 1;
+    const indents = listIndents[quoteDepth] ?? (listIndents[quoteDepth] = []);
+    const bodyIndent = leadingIndent(body);
+    const listIndent = body.trim() ? trimListIndent(indents, bodyIndent) : 0;
+    if (bodyIndent >= listIndent + 4) continue;
     // %% comments, including multiline ones, are not tasks and must not toggle fences.
     const masked = maskPercentComments(line, percentComment);
     const hidden = (percentComment || line.includes("%%")) && masked.visible.trim() === "";
@@ -324,7 +502,18 @@ export function scanMarkdown(content: string, path: string): Task[] {
     } else if (!isQuoteLine(line)) {
       calloutGroup = undefined;
     }
-    const parsed = parseTaskLine(line);
+    const item = /^[ \t]*([-+*]|\d+[.)])([ \t]+)(?=\S)/.exec(body);
+    let padding = 0;
+    if (item && !/^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(body.trimStart())) {
+      // Tabs advance to the next column divisible by four, including after
+      // an ordered list marker. Five or more spaces start list-item code.
+      const markerEnd = bodyIndent + item[1].length;
+      let column = markerEnd;
+      for (const ch of item[2]) column += ch === "\t" ? 4 - column % 4 : 1;
+      padding = column - markerEnd;
+      indents.push(markerEnd + (padding <= 4 ? padding : 1));
+    }
+    const parsed = padding <= 4 ? parseTaskLine(line) : null;
     if (!parsed) {
       if (breaksParentStack(line)) parents.length = 0;
       continue;
@@ -356,13 +545,27 @@ export function orderedTasks(items: Task[], zone: Zone, config: MatrixConfig): T
     return i - j || a.path.localeCompare(b.path) || a.line - b.line;
   });
 }
-export function moveAssignment(state: MatrixConfig, id: string, to: Zone, before?: string): MatrixConfig {
+export function moveAssignment(state: MatrixConfig, id: string, to: Zone, before?: string,
+  placement?: { previousId: string; visibleIds?: readonly string[] }): MatrixConfig {
   const next = validateMatrix(state);
-  for (const zone of ZONES) next.order[zone] = next.order[zone].filter(x => x !== id);
+  for (const zone of ZONES) next.order[zone] = next.order[zone].filter(x => x !== id && x !== placement?.previousId);
   if (to === "inbox") delete next.assignments[id];
   else next.assignments[id] = to;
-  const index = before ? next.order[to].indexOf(before) : -1;
-  if (index < 0) next.order[to].push(id); else next.order[to].splice(index, 0, id);
+  const order = next.order[to];
+  if (placement?.visibleIds && (!before || !order.includes(before))) {
+    // Implicit positions follow the saved order. Save the visible prefix up
+    // to the drop target so the moved task also stays after preceding cards.
+    const visible = placement.visibleIds;
+    const through = before ? visible.indexOf(before) + 1 : visible.length;
+    const known = new Set([...order, id, placement.previousId]);
+    for (const peer of visible.slice(0, through)) {
+      if (known.has(peer)) continue;
+      known.add(peer);
+      order.push(peer);
+    }
+  }
+  const index = before ? order.indexOf(before) : -1;
+  if (index < 0) order.push(id); else order.splice(index, 0, id);
   return next;
 }
 // Replace only the target physical line; preserve other text and original EOL bytes.
@@ -374,29 +577,49 @@ export function replaceLine(data: string, line: number, replacement: string | nu
   const next = replacement === null ? "" : replacement + end;
   return data.slice(0, m.index!) + next + data.slice(m.index! + m[0].length);
 }
-function formatTaskLine(prefix: string, match: RegExpExecArray, done: boolean, text: string, anchor: string): string {
-  return `${prefix}${match[1]}${match[2]}${match[3]}[${done ? "x" : " "}]${match[5]}${text.trim()} ^${anchor}`;
-}
-export function rewriteTaskLine(raw: string, done: boolean, text: string, id: string): string {
-  const { prefix, body } = splitQuotePrefix(raw);
-  const match = TASK_LINE.exec(body);
+export function rewriteTaskLine(raw: string, done: boolean, text: string | undefined, id: string): string {
+  const match = matchTask(raw);
   if (!match) throw new Error(t("lineNotTask"));
-  if (!text.trim() || /[\r\n]/.test(text)) throw new Error(t("taskMustOneLine"));
-  // A caret-word already in the display text may stay, and removing one is allowed.
-  // A new ^word or ^em- token would sit beside the anchor and drop it, so reject before writing.
-  const display = parseTaskLine(raw)?.text ?? "";
-  const kept = new Set(blockTokens(display).map(token => token.id));
-  if (blockTokens(text).some(token => !kept.has(token.id))) throw new Error(t("differentBlockId"));
   const rawText = match[6];
   const tokens = blockTokens(rawText);
   const em = tokens.filter(token => token.em);
-  const foreign = trailingForeign(rawText, tokens);
   if (em.length > 1) throw new Error(t("taskIdChanged"));
-  if (em.length === 1) {
-    if (em[0].id.toLowerCase() !== id.toLowerCase()) throw new Error(t("taskIdChanged"));
-    return formatTaskLine(prefix, match, done, text, em[0].id.toLowerCase());
+  if (em.length === 1 && em[0].id.toLowerCase() !== id.toLowerCase()) throw new Error(t("taskIdChanged"));
+  if (text !== undefined && (!text.trim() || /[\r\n]/.test(text))) throw new Error(t("taskMustOneLine"));
+
+  const foreign = trailingForeign(rawText, tokens);
+  const anchor = em[0] ?? foreign;
+  const display = anchor ? textWithoutToken(rawText, anchor) : rawText.trim();
+  let nextText = rawText;
+  if (text !== undefined && text.trim() !== display) {
+    // Keep previously visible caret words, including their original occurrence count.
+    const kept = blockTokens(display).map(token => token.id);
+    const edited = text.trim();
+    for (const token of protectedBlockTokens(edited)) {
+      const index = kept.indexOf(token.id);
+      if (index < 0) throw new Error(t("differentBlockId"));
+      kept.splice(index, 1);
+    }
+    const trailingSpace = rawText.slice(rawText.trimEnd().length);
+    nextText = edited;
+    if (anchor) {
+      if (foreign && anchor.em) {
+        // Keep the native link in a legacy line with both IDs, even when
+        // the edited text omits the foreign ID.
+        const editedForeign = trailingForeign(edited, blockTokens(edited));
+        const body = editedForeign?.id === foreign.id
+          ? edited.slice(0, editedForeign.start).trimEnd() : edited;
+        nextText = `${body ? body + " " : ""}^${anchor.id} ^${foreign.id}`;
+      } else nextText = `${edited} ^${anchor.id}`;
+    }
+    nextText += trailingSpace;
   }
-  // A trailing foreign block id is the anchor. Do not append a second ^em- id beside it.
-  if (foreign) return formatTaskLine(prefix, match, done, text, foreign.id);
-  return formatTaskLine(prefix, match, done, text, id);
+  if (!anchor) {
+    const end = nextText.trimEnd().length;
+    nextText = `${nextText.slice(0, end)} ^${id}${nextText.slice(end)}`;
+  }
+  const textStart = raw.length - rawText.length;
+  const checkbox = textStart - match[5].length - 2;
+  const checkboxValue = done === (match[4].toLowerCase() === "x") ? match[4] : done ? "x" : " ";
+  return raw.slice(0, checkbox) + checkboxValue + raw.slice(checkbox + 1, textStart) + nextText;
 }
