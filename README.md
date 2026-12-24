@@ -2,7 +2,7 @@
 
 A lightweight, offline-first Eisenhower matrix (2 × 2) for ordinary Markdown tasks, with an Inbox and a collapsible Completed section. Each matrix lives inside a movable Markdown note.
 
-The stable release is available on GitHub. [Download 1.0.0](https://github.com/San4ezz28/obsidian-eisenhower-folder-matrix/releases/tag/1.0.0)
+The stable release is available on GitHub. [Download the latest release](https://github.com/San4ezz28/obsidian-eisenhower-folder-matrix/releases/latest)
 
 **Languages:** English and Russian. The UI follows Obsidian's interface language by default; each matrix can override it in ⚙ Settings → Interface language. Untranslated Obsidian locales fall back to English. Translation strings are bundled, with no network calls.
 
@@ -30,7 +30,7 @@ Task IDs and editing safeguards
 ## Install a downloaded build
 
 1. Back up your vault before updating an existing installation.
-2. Download `main.js`, `manifest.json`, and `styles.css` from the [1.0.0 release](https://github.com/San4ezz28/obsidian-eisenhower-folder-matrix/releases/tag/1.0.0).
+2. Download `main.js`, `manifest.json`, and `styles.css`. [Latest release](https://github.com/San4ezz28/obsidian-eisenhower-folder-matrix/releases/latest)
 3. Put all three files in `<vault>/.obsidian/plugins/eisenhower-folder-matrix/`.
 4. Restart Obsidian, then enable **Eisenhower Folder Matrix** in Settings → Community plugins.
 5. Run `Create Eisenhower matrix` (or `Создать матрицу Эйзенхауэра`) from the command palette. Choose an existing task source and a destination for the new matrix note.
@@ -38,7 +38,7 @@ Task IDs and editing safeguards
 
 ### Update an existing matrix note
 
-Version 1.0.0 opens existing matrix notes and keeps their assignments and task order.
+Existing matrix notes keep their assignments and task order when updating the plugin.
 
 To replace the old plain purple quote with a collapsed native callout—or to insert the hint into a matrix note that has none—open the matrix note and run the command `Add or update the matrix tip callout` (or `Добавить или обновить callout-подсказку матрицы`). It only updates that active note if it contains a recognized matrix code block.
 
@@ -117,4 +117,4 @@ tests/               offline tests using a mock Obsidian vault
 
 ## Publishing
 
-The plugin is distributed under the MIT license on GitHub. Manual checks covered Windows, Android, and iPhone in test vaults. Submission to the Obsidian Community Plugins directory is a separate step. [Publishing guide](PUBLISHING.md) · [Obsidian submission guide](https://docs.obsidian.md/plugins/releasing/submit-plugin)
+The plugin is distributed under the MIT license on GitHub. Manual checks of the `1.0.0` build covered Windows, Android, and iPhone in test vaults. [Publishing guide](PUBLISHING.md) · [Obsidian submission guide](https://docs.obsidian.md/plugins/releasing/submit-plugin)

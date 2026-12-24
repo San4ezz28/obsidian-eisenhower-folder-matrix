@@ -60,7 +60,21 @@ mock.Setting = class Setting {
   addText(cb){const c={value:'',inputEl:{focus(){}},setValue(v){this.value=v;return this;},setPlaceholder(v){this.placeholder=v;return this;},onChange(f){this.onChanged=f;return this;}};cb(c);this.text=c;return this;}
   addDropdown(cb){const c={value:'',options:[],addOption(v,t){this.options.push([v,t]);return this;},setValue(v){this.value=v;return this;},onChange(f){this.onChanged=f;return this;},change(v){this.value=v;this.onChanged(v);}};cb(c);this.dropdown=c;return this;}
   addToggle(cb){const c={value:false,setValue(v){this.value=v;return this;},onChange(f){this.onChanged=f;return this;}};cb(c);this.toggle=c;return this;}
-  addButton(cb){const c={setButtonText(v){this.label=v;return this;},setCta(){return this;},setWarning(){return this;},setDisabled(v){this.disabled=v;return this;},onClick(f){this.click=f;return this;}};cb(c);this.buttons??=[];this.buttons.push(c);return this;}
+  addButton(cb){
+    const classes = new Set();
+    const button = {
+      buttonEl: {classes, addClass(name){classes.add(name);}},
+      setButtonText(value){this.label=value;return this;},
+      setCta(){return this;},
+      setDisabled(value){this.disabled=value;return this;},
+      onClick(callback){this.click=callback;return this;}
+    };
+    if (!mock.legacyButtons) button.setDestructive = function(){this.buttonEl.addClass('mod-destructive');return this;};
+    cb(button);
+    this.buttons??=[];
+    this.buttons.push(button);
+    return this;
+  }
   addExtraButton(cb){const c={setIcon(){return this;},setTooltip(){return this;},onClick(f){this.click=f;return this;}};cb(c);this.extra=c;return this;}
 };
 mock.Component = class Component {

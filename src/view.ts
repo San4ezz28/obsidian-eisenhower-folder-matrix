@@ -366,7 +366,7 @@ export class MatrixView extends MarkdownRenderChild {
     const heading = panel.createDiv({ cls: "em-zone-heading" });
     heading.createEl("strong", { text: this.tr(zone) });
     const toolbar = heading.createDiv({ cls: "em-zone-toolbar" });
-    toolbar.createEl("span", { text: String(items.length), cls: "em-count" });
+    toolbar.createSpan({ text: String(items.length), cls: "em-count" });
     const plus = toolbar.createEl("button", { cls: "em-plus", text: "+", attr: { "aria-label": this.tr("addTo", {zone: this.tr(zone)}) } });
     this.bind(plus, "click", () => this.newTask(zone, context));
     const list = panel.createDiv({ cls: "em-zone-list" });
@@ -375,7 +375,9 @@ export class MatrixView extends MarkdownRenderChild {
     for (const item of sorted) this.makeCard(list, item, 0, context, zone);
     this.bind(panel, "dragover", e => { e.preventDefault(); panel.addClass("em-drag-over"); });
     this.bind(panel, "dragleave", e => {
-      if (!(e.relatedTarget instanceof Node) || !panel.contains(e.relatedTarget)) panel.removeClass("em-drag-over");
+      const target = e.relatedTarget;
+      const ownerNode = panel.ownerDocument.defaultView?.Node;
+      if (!ownerNode || !(target instanceof ownerNode) || !panel.contains(target)) panel.removeClass("em-drag-over");
     });
     this.bind(panel, "drop", e => {
       e.preventDefault(); panel.removeClass("em-drag-over");
@@ -462,7 +464,7 @@ export class MatrixView extends MarkdownRenderChild {
     const more = row.createEl("button", { text: "⋯", cls: "em-card-menu", attr: {
       title: this.tr("actions"), "aria-label": this.tr("actions") } });
     this.bind(more, "click", e => { e.preventDefault(); e.stopPropagation();
-      this.openCardMenu(e as MouseEvent, task, canMove, context); });
+      this.openCardMenu(e, task, canMove, context); });
     this.bind(card, "dblclick", e => { if (e.target === card || e.target === textEl) this.editTask(task, context); });
 
     if (config.subtasks === "nested" && !task.done && !context.duplicates.has(task.id)) {

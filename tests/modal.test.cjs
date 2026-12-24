@@ -7,7 +7,7 @@ require.extensions['.ts']=(mod,name)=>{
   const js=ts.transpileModule(fs.readFileSync(name,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
   mod._compile(js,name);
 };
-const {MatrixFormModal,TaskInputModal}=require('../src/modals.ts');
+const {ConfirmDeleteModal,MatrixFormModal,TaskInputModal}=require('../src/modals.ts');
 const app={vault:{
   getAllLoadedFiles:()=>[new mock.TFolder('/'),new mock.TFolder('Планы'),new mock.TFile('Планы/Задачи.md'),new mock.TFile('Вне папки.md')],
   getMarkdownFiles:()=>[new mock.TFile('Планы/Задачи.md'),new mock.TFile('Вне папки.md')],
@@ -106,6 +106,18 @@ const app={vault:{
   await retrySave.click();
   assert.deepEqual(attempts,['Keep the draft','Keep the draft']);
   assert.deepEqual(retryTask.contentEl.nodes,[]);
+
+  for (const legacyButtons of [false,true]) {
+    mock.legacyButtons=legacyButtons;
+    let confirmed=false;
+    const remove=new ConfirmDeleteModal(app,'Test task',async()=>{confirmed=true;},'en');
+    remove.onOpen();
+    const removeButton=mock.settings.find(setting=>setting.buttons).buttons[0];
+    assert.ok(removeButton.buttonEl.classes.has(legacyButtons?'mod-warning':'mod-destructive'));
+    await removeButton.click();
+    assert.equal(confirmed,true);
+  }
+  mock.legacyButtons=false;
   mock.language='ru';
-  console.log('PASS modal: source picker, translations, one pending save and draft-preserving errors');
+  console.log('PASS modal: source picker, translations, one pending save, draft-preserving errors, and destructive styles');
 })().catch(e=>{console.error(e);process.exitCode=1});

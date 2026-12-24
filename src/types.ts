@@ -40,8 +40,8 @@ export function emptyOrder(): Record<Zone, string[]> {
 }
 export function newId(): string {
   // Browser crypto API is supported on desktop and mobile; no Node dependency.
-  const random = typeof globalThis.crypto?.randomUUID === "function"
-    ? globalThis.crypto.randomUUID().replace(/-/g, "")
+  const random = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID().replace(/-/g, "")
     : Array.from({length: 6}, () => Math.random().toString(36).slice(2, 6)).join("");
   return `em-${random.slice(0, 24)}`;
 }

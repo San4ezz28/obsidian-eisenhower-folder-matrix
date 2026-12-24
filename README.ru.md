@@ -1,6 +1,6 @@
 # Eisenhower Folder Matrix — плагин для Obsidian
 
-Стабильная версия доступна на GitHub. [Скачать 1.0.0](https://github.com/San4ezz28/obsidian-eisenhower-folder-matrix/releases/tag/1.0.0)
+Стабильная версия доступна на GitHub. [Скачать последний релиз](https://github.com/San4ezz28/obsidian-eisenhower-folder-matrix/releases/latest)
 
 Плагин строит матрицу Эйзенхауэра 2×2 в переносимой Markdown-заметке. Задачи остаются обычными чекбоксами в существующих `.md`-файлах; обязательных тегов, дат и ручной разметки не требуется.
 
@@ -26,7 +26,7 @@
 
 ## Установка и обновление
 
-Скачай `main.js`, `manifest.json` и `styles.css` из релиза. Закрой Obsidian и помести файлы в `.obsidian/plugins/eisenhower-folder-matrix/` внутри хранилища. Запусти Obsidian и включи Eisenhower Folder Matrix в разделе сторонних плагинов. Если плагин уже установлен, сначала сделай резервную копию хранилища. [Релиз 1.0.0](https://github.com/San4ezz28/obsidian-eisenhower-folder-matrix/releases/tag/1.0.0)
+Скачай `main.js`, `manifest.json` и `styles.css` из релиза. Закрой Obsidian и помести файлы в `.obsidian/plugins/eisenhower-folder-matrix/` внутри хранилища. Запусти Obsidian и включи Eisenhower Folder Matrix в разделе сторонних плагинов. Если плагин уже установлен, сначала сделай резервную копию хранилища. [Последний релиз](https://github.com/San4ezz28/obsidian-eisenhower-folder-matrix/releases/latest)
 
 Существующие `.md`-матрицы открываются со своими назначениями и порядком задач. Для старых матриц без поля `language` применяется язык Obsidian.
 
@@ -50,4 +50,4 @@ npm run build
 
 Если в заметке остались маркеры Git-конфликта, разреши конфликт и повтори действие. Если задача изменилась, пока её диалог был открыт, обнови матрицу и снова открой задачу. Исходная заметка и матрица сохраняются отдельными операциями. Если первая запись прошла, а вторая завершилась ошибкой, плагин сообщит, что успел сохранить.
 
-Ручные проверки прошли в тестовых хранилищах на Windows, Android и iPhone. [Статус проверок](ARCHITECTURE.md#статус-тестов)
+Ручные проверки сборки, которая стала версией `1.0.0`, прошли в тестовых хранилищах на Windows, Android и iPhone. [Статус проверок](ARCHITECTURE.md#статус-тестов)

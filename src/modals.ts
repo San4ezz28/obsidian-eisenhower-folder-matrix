@@ -17,8 +17,17 @@ function addSubmitButtons(
   error.hidden = true;
   let pending = false;
   new Setting(modal.contentEl).addButton(button => {
-    if (warning) button.setButtonText(tr("deleteLine")).setWarning();
-    else button.setButtonText(tr("save")).setCta();
+    if (warning) {
+      button.setButtonText(tr("deleteLine"));
+      if ("setDestructive" in button && typeof button.setDestructive === "function") {
+        button.setDestructive();
+      } else {
+        // Older Obsidian versions style destructive buttons with this class.
+        button.buttonEl.addClass("mod-warning");
+      }
+    } else {
+      button.setButtonText(tr("save")).setCta();
+    }
     button.onClick(async () => {
       if (pending) return;
       pending = true;

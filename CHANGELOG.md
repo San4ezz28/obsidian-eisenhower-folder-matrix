@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 — preparation for the Obsidian Community directory
+
+- Check drag targets against the quadrant's own window so the highlight stays visible when moving over cards in a pop-out window.
+- Use the native destructive button style when available and keep the warning style in older versions of Obsidian.
+- Declare the CodeMirror build dependencies and remove redundant TypeScript assertions.
+
 ## 1.0.0 — stable release
 
 - Promotes the tested 0.3.0 build to the stable release. Existing matrix notes keep their format, assignments, and task order.

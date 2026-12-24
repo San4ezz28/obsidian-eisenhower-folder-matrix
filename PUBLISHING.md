@@ -2,9 +2,9 @@
 
 ## Статус
 
-Стабильный релиз опубликован на GitHub под лицензией MIT. В релизе три файла `main.js`, `manifest.json` и `styles.css`. [Релиз 1.0.0](https://github.com/San4ezz28/obsidian-eisenhower-folder-matrix/releases/tag/1.0.0)
+Стабильный релиз опубликован на GitHub под лицензией MIT. В релизе три файла `main.js`, `manifest.json` и `styles.css`. [Последний релиз](https://github.com/San4ezz28/obsidian-eisenhower-folder-matrix/releases/latest)
 
-Ручные проверки прошли на Windows, Android и iPhone. Заявку в каталог Obsidian ещё предстоит отправить.
+Ручные проверки сборки, которая стала версией `1.0.0`, прошли на Windows, Android и iPhone. Заявку в каталог Obsidian ещё предстоит отправить.
 
 ## Перед заявкой в каталог
 
@@ -28,7 +28,7 @@
 1. На телефоне открыть Obsidian → Settings → Community plugins → Browse.
 2. Установить **BRAT** (`obsidian42-brat`) из публичного каталога.
 3. Settings → BRAT → Add beta plugin либо команда `BRAT: Add a beta plugin for testing`.
-4. В тестовом vault указать репозиторий `San4ezz28/obsidian-eisenhower-folder-matrix` и выбрать версию `1.0.0` в списке BRAT.
+4. В тестовом vault указать репозиторий `San4ezz28/obsidian-eisenhower-folder-matrix` и выбрать версию, которую нужно проверить.
 5. Включить Eisenhower Folder Matrix в Community plugins.
 6. Убедиться, что FIT перенёс `.md`-файлы матриц и исходных задач, а затем испытать меню перемещения, чеки, секции, возврат задач на телефонном экране.
 
@@ -37,7 +37,7 @@ BRAT ставит **код плагина** на устройство. FIT от�
 ## Официальный Community Plugins
 
 1. Публичный репозиторий уже содержит `README.md`, `LICENSE` и `manifest.json` с автором `San4ezz28`.
-2. Использовать стабильный релиз `1.0.0` с тремя отдельными файлами.
+2. Использовать последний стабильный релиз с тремя отдельными файлами.
 3. Зайти в https://community.obsidian.md через Obsidian account, подключить GitHub account.
 4. Через панель разработчика **Add your plugin** выбрать репозиторий и отправить на автоматическую проверку.
 5. Исправить замечания, дождаться принятия. После этого плагин смогут устанавливать из обычного поиска Obsidian без BRAT.

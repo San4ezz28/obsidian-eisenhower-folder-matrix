@@ -1,6 +1,6 @@
 {
   "name": "eisenhower-folder-matrix",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Portable markdown Eisenhower matrices for Obsidian",
   "author": "San4ezz28",
@@ -11,6 +11,8 @@
     "test": "node tests/core.test.cjs && node tests/store.test.cjs && node tests/modal.test.cjs && node tests/regressions.test.cjs && node tests/i18n.test.cjs && node tests/view.test.cjs && node tests/anchor-rendering.test.cjs"
   },
   "devDependencies": {
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.13",
     "obsidian": "1.14.4",
     "typescript": "^5.8.3"
   }

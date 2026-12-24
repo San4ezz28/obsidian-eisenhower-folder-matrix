@@ -463,6 +463,17 @@ mock.MarkdownRenderer.render = async function(...args) {
   reordered.io.editResult = 'em-reordered-c';
   reordered.view.onload();
   await ticks();
+  const [quadrant] = findAll(reordered.root, 'em-do');
+  class PopoutNode {}
+  const within = new PopoutNode();
+  quadrant.ownerDocument = {defaultView: {Node: PopoutNode}};
+  quadrant.contains = node => node === within;
+  quadrant.listeners.dragover[0]({preventDefault() {}});
+  quadrant.listeners.dragleave[0]({relatedTarget: within});
+  assert.ok(quadrant.classes.has('em-drag-over'));
+  quadrant.listeners.dragleave[0]({relatedTarget: new PopoutNode()});
+  assert.ok(!quadrant.classes.has('em-drag-over'));
+
   const [aCard, bCard, cCard] = findAll(reordered.root, 'em-card');
   assert.ok(aCard && bCard && cCard);
   const transfer = {id: '', setData(_type, id) { this.id = id; }, getData() { return this.id; }};

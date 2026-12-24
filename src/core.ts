@@ -1,5 +1,5 @@
 import { t } from "./i18n";
-import { emptyOrder, MatrixConfig, newId, Quadrant, QUADRANTS, Source, Task, Zone, ZONES } from "./types";
+import { emptyOrder, MatrixConfig, newId, QUADRANTS, Source, Task, Zone, ZONES } from "./types";
 
 export const FENCE = "eisenhower-matrix";
 const TASK_LINE = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)\[([ xX])\]([ \t]+)(.*)$/;
@@ -134,7 +134,7 @@ export function validateMatrix(value: unknown): MatrixConfig {
   if (obj.language !== undefined && !["auto", "ru", "en"].includes(String(obj.language))) throw new Error(t("invalidLanguage"));
   if (!obj.assignments || typeof obj.assignments !== "object" || Array.isArray(obj.assignments))
     throw new Error(t("invalidAssignments"));
-  for (const v of Object.values(obj.assignments)) if (!QUADRANTS.includes(v as Quadrant)) throw new Error(t("invalidQuadrant"));
+  for (const v of Object.values(obj.assignments)) if (!QUADRANTS.includes(v)) throw new Error(t("invalidQuadrant"));
   const order = emptyOrder();
   for (const zone of ZONES) {
     const seq = obj.order?.[zone];
@@ -148,7 +148,7 @@ export function validateMatrix(value: unknown): MatrixConfig {
     inboxFile: normalizeVaultPath(String(obj.inboxFile || "")),
     subtasks: obj.subtasks!, language: obj.language ?? "auto", assignments: { ...obj.assignments }, order
   };
-  assignUnknown(ordered, obj as object, MATRIX_KEYS);
+  assignUnknown(ordered, obj, MATRIX_KEYS);
   return ordered as unknown as MatrixConfig;
 }
 export function decodeMatrix(text: string): MatrixConfig {
@@ -570,12 +570,12 @@ export function moveAssignment(state: MatrixConfig, id: string, to: Zone, before
 }
 // Replace only the target physical line; preserve other text and original EOL bytes.
 export function replaceLine(data: string, line: number, replacement: string | null): string {
-  const matches = [...data.matchAll(/[^\r\n]*(?:\r?\n|$)/g)].filter(m => m[0].length || m.index! < data.length);
+  const matches = [...data.matchAll(/[^\r\n]*(?:\r?\n|$)/g)].filter(m => m[0].length || m.index < data.length);
   if (line < 0 || line >= matches.length) throw new Error(t("lineMissing"));
   const m = matches[line];
   const end = m[0].endsWith("\r\n") ? "\r\n" : m[0].endsWith("\n") ? "\n" : "";
   const next = replacement === null ? "" : replacement + end;
-  return data.slice(0, m.index!) + next + data.slice(m.index! + m[0].length);
+  return data.slice(0, m.index) + next + data.slice(m.index + m[0].length);
 }
 export function rewriteTaskLine(raw: string, done: boolean, text: string | undefined, id: string): string {
   const match = matchTask(raw);

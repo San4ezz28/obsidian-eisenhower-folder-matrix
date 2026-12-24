@@ -1,4 +1,4 @@
-/* Eisenhower Folder Matrix 1.0.0 – generated. Do not edit. */
+/* Eisenhower Folder Matrix 1.0.1 – generated. Do not edit. */
 const __modules = {
 "src/anchors.ts": function(module, exports, require) {
 "use strict";
@@ -1235,10 +1235,19 @@ function addSubmitButtons(modal, tr, submit, warning = false) {
     error.hidden = true;
     let pending = false;
     new obsidian_1.Setting(modal.contentEl).addButton(button => {
-        if (warning)
-            button.setButtonText(tr("deleteLine")).setWarning();
-        else
+        if (warning) {
+            button.setButtonText(tr("deleteLine"));
+            if ("setDestructive" in button && typeof button.setDestructive === "function") {
+                button.setDestructive();
+            }
+            else {
+                // Older Obsidian versions style destructive buttons with this class.
+                button.buttonEl.addClass("mod-warning");
+            }
+        }
+        else {
             button.setButtonText(tr("save")).setCta();
+        }
         button.onClick(async () => {
             if (pending)
                 return;
@@ -1793,8 +1802,8 @@ function emptyOrder() {
 }
 function newId() {
     // Browser crypto API is supported on desktop and mobile; no Node dependency.
-    const random = typeof globalThis.crypto?.randomUUID === "function"
-        ? globalThis.crypto.randomUUID().replace(/-/g, "")
+    const random = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID().replace(/-/g, "")
         : Array.from({ length: 6 }, () => Math.random().toString(36).slice(2, 6)).join("");
     return `em-${random.slice(0, 24)}`;
 }
@@ -2183,7 +2192,7 @@ class MatrixView extends obsidian_1.MarkdownRenderChild {
         const heading = panel.createDiv({ cls: "em-zone-heading" });
         heading.createEl("strong", { text: this.tr(zone) });
         const toolbar = heading.createDiv({ cls: "em-zone-toolbar" });
-        toolbar.createEl("span", { text: String(items.length), cls: "em-count" });
+        toolbar.createSpan({ text: String(items.length), cls: "em-count" });
         const plus = toolbar.createEl("button", { cls: "em-plus", text: "+", attr: { "aria-label": this.tr("addTo", { zone: this.tr(zone) }) } });
         this.bind(plus, "click", () => this.newTask(zone, context));
         const list = panel.createDiv({ cls: "em-zone-list" });
@@ -2194,7 +2203,9 @@ class MatrixView extends obsidian_1.MarkdownRenderChild {
             this.makeCard(list, item, 0, context, zone);
         this.bind(panel, "dragover", e => { e.preventDefault(); panel.addClass("em-drag-over"); });
         this.bind(panel, "dragleave", e => {
-            if (!(e.relatedTarget instanceof Node) || !panel.contains(e.relatedTarget))
+            const target = e.relatedTarget;
+            const ownerNode = panel.ownerDocument.defaultView?.Node;
+            if (!ownerNode || !(target instanceof ownerNode) || !panel.contains(target))
                 panel.removeClass("em-drag-over");
         });
         this.bind(panel, "drop", e => {
