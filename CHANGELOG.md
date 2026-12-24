@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3 — Reading view review fix
+
+- Create the hidden block ID span through its parent element's Obsidian DOM helper. This keeps IDs hidden in Reading view and preserves the text around them.
+
 ## 1.0.2 — Community directory review fixes
 
 - Preserve the delete confirmation button's warning style on Obsidian 1.8.7 and later.
