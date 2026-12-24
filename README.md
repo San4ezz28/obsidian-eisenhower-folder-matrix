@@ -2,6 +2,8 @@
 
 A lightweight, offline-first Eisenhower matrix (2 × 2) for ordinary Markdown tasks, with an Inbox and a collapsible Completed section. Each matrix lives inside a movable Markdown note.
 
+![Eisenhower Folder Matrix in Obsidian showing four quadrants, Inbox, and Completed](https://raw.githubusercontent.com/San4ezz28/obsidian-eisenhower-folder-matrix/main/docs/images/eisenhower-matrix.png)
+
 The stable release is available on GitHub. [Download the latest release](https://github.com/San4ezz28/obsidian-eisenhower-folder-matrix/releases/latest)
 
 **Languages:** English and Russian. The UI follows Obsidian's interface language by default; each matrix can override it in ⚙ Settings → Interface language. Untranslated Obsidian locales fall back to English. Translation strings are bundled, with no network calls.
