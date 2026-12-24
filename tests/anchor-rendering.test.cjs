@@ -70,31 +70,29 @@ view.state = view.state.update({ effects: StateEffect.reconfigure.of([]) }).stat
 preview.update({ view, state: view.state });
 assert.deepEqual(decoratedText(), []);
 
+const readingDocument = {};
 function element(selector, ...children) {
   const node = {
-    selector, nodeType: 1, ELEMENT_NODE: 1, childNodes: [],
+    selector, nodeType: 1, ELEMENT_NODE: 1, childNodes: [], ownerDocument: readingDocument,
     matches(selectors) { return selectors.split(/,\s*/).includes(this.selector) || selectors.includes(`.${this.className}`); },
     querySelectorAll(selector) {
       return this.childNodes.flatMap(child => child.nodeType === 1
         ? [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)] : []);
     },
-    appendChild(child) { this.childNodes.push(child); child.parent = this; }
+    appendChild(child) { this.childNodes.push(child); child.parent = this; },
+    createSpan({ cls }) {
+      const span = Object.assign(element('span'), { className: cls, ownerDocument: this.ownerDocument });
+      this.appendChild(span);
+      return span;
+    }
   };
   children.forEach(child => node.appendChild(child));
   return node;
 }
-const readingDocument = {
-  createDocumentFragment() {
-    return {
-      createSpan({ cls }) {
-        return Object.assign(element('span'), { className: cls, ownerDocument: readingDocument });
-      }
-    };
-  }
-};
 function text(data) {
   return {
     data, nodeType: 3, TEXT_NODE: 3, ownerDocument: readingDocument,
+    get parentElement() { return this.parent; },
     splitText(offset) {
       const tail = text(this.data.slice(offset));
       this.data = this.data.slice(0, offset);
@@ -103,8 +101,11 @@ function text(data) {
       return tail;
     },
     replaceWith(replacement) {
+      const siblings = replacement.parent?.childNodes;
+      if (siblings?.includes(replacement)) siblings.splice(siblings.indexOf(replacement), 1);
       this.parent.childNodes.splice(this.parent.childNodes.indexOf(this), 1, replacement);
       replacement.parent = this.parent;
+      this.parent = null;
     }
   };
 }
@@ -123,6 +124,7 @@ hideRenderedTaskAnchors(root, {
 });
 assert.equal(visible.childNodes[1].className, 'em-reading-task-anchor');
 assert.equal(visible.childNodes[1].ownerDocument, readingDocument);
+assert.equal(visible.childNodes.length, 3);
 assert.equal(visible.childNodes[1].childNodes[0].data, `^${id}`);
 assert.equal(visible.childNodes[0].data + visible.childNodes[2].data, 'Before  after');
 assert.equal(escaped.childNodes[0].data, `Escaped ^${secondId}`);

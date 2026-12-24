@@ -105,7 +105,9 @@ function hideRenderedTaskAnchors(root, context) {
         const token = `^${normalized}`;
         if (source.indexOf(token) !== source.lastIndexOf(token))
             continue;
-        const span = node.ownerDocument.createDocumentFragment().createSpan({ cls: "em-reading-task-anchor" });
+        const span = node.parentElement?.createSpan({ cls: "em-reading-task-anchor" });
+        if (!span)
+            continue;
         const tail = node.splitText(start);
         tail.splitText(end - start);
         tail.replaceWith(span);
