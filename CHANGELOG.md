@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0 — stable release
+
+- Promotes the tested 0.3.0 build to the stable release. Existing matrix notes keep their format, assignments, and task order.
+- Checked task moves, hidden task IDs, and working block links in Obsidian on Windows and mobile. Verified that a matrix assignment synced from an iPhone to GitHub through FIT.
+- Reproduced FIT conflicts on two Windows test vaults and between Windows and Android. Completing a task from the matrix preserved its fresh edit and the copy saved by FIT in `_fit`.
+
 ## 0.3.0 — test release
 
 - Reject writes to notes with unresolved Git conflict markers. Resolve task edits against the current Markdown and reject stale or ambiguous task lines.

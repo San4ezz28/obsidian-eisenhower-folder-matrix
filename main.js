@@ -1,4 +1,4 @@
-/* Eisenhower Folder Matrix 0.3.0 – generated. Do not edit. */
+/* Eisenhower Folder Matrix 1.0.0 – generated. Do not edit. */
 const __modules = {
 "src/anchors.ts": function(module, exports, require) {
 "use strict";
