@@ -63,13 +63,12 @@ mock.Setting = class Setting {
   addButton(cb){
     const classes = new Set();
     const button = {
-      buttonEl: {classes, addClass(name){classes.add(name);}},
+      buttonEl: {classes, addClass(...names){for (const name of names) classes.add(name);}},
       setButtonText(value){this.label=value;return this;},
       setCta(){return this;},
       setDisabled(value){this.disabled=value;return this;},
       onClick(callback){this.click=callback;return this;}
     };
-    if (!mock.legacyButtons) button.setDestructive = function(){this.buttonEl.addClass('mod-destructive');return this;};
     cb(button);
     this.buttons??=[];
     this.buttons.push(button);

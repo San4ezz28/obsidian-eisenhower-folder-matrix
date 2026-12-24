@@ -83,9 +83,18 @@ function element(selector, ...children) {
   children.forEach(child => node.appendChild(child));
   return node;
 }
+const readingDocument = {
+  createDocumentFragment() {
+    return {
+      createSpan({ cls }) {
+        return Object.assign(element('span'), { className: cls, ownerDocument: readingDocument });
+      }
+    };
+  }
+};
 function text(data) {
   return {
-    data, nodeType: 3, TEXT_NODE: 3, ownerDocument: { createElement: element },
+    data, nodeType: 3, TEXT_NODE: 3, ownerDocument: readingDocument,
     splitText(offset) {
       const tail = text(this.data.slice(offset));
       this.data = this.data.slice(0, offset);
@@ -113,6 +122,7 @@ hideRenderedTaskAnchors(root, {
   ].join('\n') })
 });
 assert.equal(visible.childNodes[1].className, 'em-reading-task-anchor');
+assert.equal(visible.childNodes[1].ownerDocument, readingDocument);
 assert.equal(visible.childNodes[1].childNodes[0].data, `^${id}`);
 assert.equal(visible.childNodes[0].data + visible.childNodes[2].data, 'Before  after');
 assert.equal(escaped.childNodes[0].data, `Escaped ^${secondId}`);

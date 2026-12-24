@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2 — Community directory review fixes
+
+- Preserve the delete confirmation button's warning style on Obsidian 1.8.7 and later.
+- Create the hidden task ID spans in Reading view with Obsidian's DOM helper, within the note's own document.
+- Keep card paragraphs compact with a scoped CSS selector.
+
 ## 1.0.1 — preparation for the Obsidian Community directory
 
 - Check drag targets against the quadrant's own window so the highlight stays visible when moving over cards in a pop-out window.

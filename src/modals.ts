@@ -19,12 +19,8 @@ function addSubmitButtons(
   new Setting(modal.contentEl).addButton(button => {
     if (warning) {
       button.setButtonText(tr("deleteLine"));
-      if ("setDestructive" in button && typeof button.setDestructive === "function") {
-        button.setDestructive();
-      } else {
-        // Older Obsidian versions style destructive buttons with this class.
-        button.buttonEl.addClass("mod-warning");
-      }
+      // Obsidian themes use these classes for destructive buttons across versions.
+      button.buttonEl.addClass("mod-warning", "mod-destructive");
     } else {
       button.setButtonText(tr("save")).setCta();
     }

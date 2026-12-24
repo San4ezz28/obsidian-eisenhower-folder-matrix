@@ -63,7 +63,7 @@
 .em-card-row { display:flex; gap:8px; align-items:flex-start; min-width:0; width:100%; }
 .em-card-content { flex:1 1 0; min-width:0; overflow-wrap:break-word; word-break:normal; }
 .em-card-text { min-width:0; overflow-wrap:break-word; word-break:normal; line-height:1.45; }
-.em-card-text p { margin:0 !important; }
+.em-root .em-card .em-card-text p { margin:0; }
 .em-card-text a { overflow-wrap:anywhere; }
 .em-card-text mark { background:var(--text-highlight-bg); color:inherit; }
 .em-card-source { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; max-width:100%; font-size:.72em; }

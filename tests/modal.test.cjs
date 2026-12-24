@@ -107,17 +107,14 @@ const app={vault:{
   assert.deepEqual(attempts,['Keep the draft','Keep the draft']);
   assert.deepEqual(retryTask.contentEl.nodes,[]);
 
-  for (const legacyButtons of [false,true]) {
-    mock.legacyButtons=legacyButtons;
-    let confirmed=false;
-    const remove=new ConfirmDeleteModal(app,'Test task',async()=>{confirmed=true;},'en');
-    remove.onOpen();
-    const removeButton=mock.settings.find(setting=>setting.buttons).buttons[0];
-    assert.ok(removeButton.buttonEl.classes.has(legacyButtons?'mod-warning':'mod-destructive'));
-    await removeButton.click();
-    assert.equal(confirmed,true);
-  }
-  mock.legacyButtons=false;
+  let confirmed=false;
+  const remove=new ConfirmDeleteModal(app,'Test task',async()=>{confirmed=true;},'en');
+  remove.onOpen();
+  const removeButton=mock.settings.find(setting=>setting.buttons).buttons[0];
+  assert.deepEqual(removeButton.buttonEl.classes,new Set(['mod-warning','mod-destructive']));
+  assert.equal(confirmed,false);
+  await removeButton.click();
+  assert.equal(confirmed,true);
   mock.language='ru';
   console.log('PASS modal: source picker, translations, one pending save, draft-preserving errors, and destructive styles');
 })().catch(e=>{console.error(e);process.exitCode=1});

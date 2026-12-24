@@ -1,4 +1,4 @@
-/* Eisenhower Folder Matrix 1.0.1 – generated. Do not edit. */
+/* Eisenhower Folder Matrix 1.0.2 – generated. Do not edit. */
 const __modules = {
 "src/anchors.ts": function(module, exports, require) {
 "use strict";
@@ -105,8 +105,7 @@ function hideRenderedTaskAnchors(root, context) {
         const token = `^${normalized}`;
         if (source.indexOf(token) !== source.lastIndexOf(token))
             continue;
-        const span = node.ownerDocument.createElement("span");
-        span.className = "em-reading-task-anchor";
+        const span = node.ownerDocument.createDocumentFragment().createSpan({ cls: "em-reading-task-anchor" });
         const tail = node.splitText(start);
         tail.splitText(end - start);
         tail.replaceWith(span);
@@ -1237,13 +1236,8 @@ function addSubmitButtons(modal, tr, submit, warning = false) {
     new obsidian_1.Setting(modal.contentEl).addButton(button => {
         if (warning) {
             button.setButtonText(tr("deleteLine"));
-            if ("setDestructive" in button && typeof button.setDestructive === "function") {
-                button.setDestructive();
-            }
-            else {
-                // Older Obsidian versions style destructive buttons with this class.
-                button.buttonEl.addClass("mod-warning");
-            }
+            // Obsidian themes use these classes for destructive buttons across versions.
+            button.buttonEl.addClass("mod-warning", "mod-destructive");
         }
         else {
             button.setButtonText(tr("save")).setCta();
